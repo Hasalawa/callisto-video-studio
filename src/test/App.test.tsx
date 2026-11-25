@@ -155,4 +155,52 @@ describe('Callisto Video Studio — Phase 1 Foundation Verification Suite', () =
     await useProjectStore.getState().createSnapshot();
     expect(useProjectStore.getState().backupSnapshots.length).toBeGreaterThanOrEqual(1);
   });
+
+  it('probed media metadata, waveform peaks, proxy generation, folder bins, and source monitor preview work end-to-end', async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(useProjectStore.getState().systemCapabilities).not.toBeNull();
+    });
+
+    // Generate & probe sample MP4 and 48kHz WAV files
+    const genBtn = screen.getByText('Generate Real Samples');
+    fireEvent.click(genBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('Callisto_Studio_Reel_1080p.mp4')).toBeInTheDocument();
+      expect(screen.getByText('Callisto_Score_48kHz_Stereo.wav')).toBeInTheDocument();
+    });
+
+    const assets = useProjectStore.getState().project.media_assets;
+    const videoAsset = assets.find((a) => a.name === 'Callisto_Studio_Reel_1080p.mp4')!;
+    const audioAsset = assets.find((a) => a.name === 'Callisto_Score_48kHz_Stereo.wav')!;
+
+    expect(videoAsset.codec_name).toBe('h264');
+    expect(videoAsset.thumbnail_path).toContain('.png');
+    expect(audioAsset.sample_rate).toBe(48000);
+    expect(audioAsset.waveform_peaks?.length).toBe(48);
+
+    // Generate quarter-resolution proxy for video asset
+    await useProjectStore.getState().generateProxyForAsset(videoAsset.id);
+    const updatedVideo = useProjectStore
+      .getState()
+      .project.media_assets.find((a) => a.id === videoAsset.id)!;
+    expect(updatedVideo.proxy_status).toBe('Ready');
+    expect(updatedVideo.proxy_path).toContain('_proxy.mp4');
+
+    // Move video asset to B-Roll folder bin
+    await useProjectStore.getState().moveAssetToFolder(videoAsset.id, 'B-Roll');
+    expect(
+      useProjectStore.getState().project.media_assets.find((a) => a.id === videoAsset.id)?.folder
+    ).toBe('B-Roll');
+
+    // Preview asset in Source Monitor
+    useProjectStore.getState().setPreviewAssetId(videoAsset.id);
+    await waitFor(() => {
+      expect(
+        screen.getByText('Source Monitor: Callisto_Studio_Reel_1080p.mp4')
+      ).toBeInTheDocument();
+    });
+  });
 });

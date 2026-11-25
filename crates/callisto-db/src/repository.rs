@@ -94,6 +94,14 @@ pub struct CacheCleanupReport {
     pub bytes_freed: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CacheStats {
+    pub total_entries: usize,
+    pub total_bytes: u64,
+    pub thumbnail_count: usize,
+    pub proxy_count: usize,
+}
+
 pub struct CallistoDatabase {
     conn: Mutex<Connection>,
 }
@@ -173,13 +181,17 @@ impl CallistoDatabase {
         )?;
 
         for asset in &project.media_assets {
+            let waveform_json =
+                serde_json::to_string(&asset.waveform_peaks).unwrap_or_else(|_| "[]".to_string());
             tx.execute(
                 r#"
                 INSERT INTO media_assets (
                     id, project_id, name, absolute_path, relative_path, media_kind,
                     duration_frames, width, height, file_size_bytes, fingerprint,
-                    is_missing, proxy_path, thumbnail_path, imported_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                    is_missing, proxy_path, thumbnail_path, imported_at,
+                    codec_name, pixel_format, audio_channels, sample_rate,
+                    bitrate_kbps, proxy_status, folder, waveform_json
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
                 "#,
                 params![
                     asset.id,
@@ -197,6 +209,14 @@ impl CallistoDatabase {
                     asset.proxy_path,
                     asset.thumbnail_path,
                     asset.imported_at.to_rfc3339(),
+                    asset.codec_name,
+                    asset.pixel_format,
+                    asset.audio_channels,
+                    asset.sample_rate,
+                    asset.bitrate_kbps,
+                    format!("{:?}", asset.proxy_status),
+                    asset.folder,
+                    waveform_json,
                 ],
             )?;
         }
@@ -437,8 +457,66 @@ impl CallistoDatabase {
         Ok(list)
     }
 
+    pub fn record_cache_entry(
+        &self,
+        id: &str,
+        cache_kind: &str,
+        source_hash: &str,
+        file_path: &str,
+        size_bytes: u64,
+    ) -> DbResult<()> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            r#"
+            INSERT INTO cache_entries (id, cache_kind, source_hash, file_path, size_bytes, last_accessed_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT(id) DO UPDATE SET
+                file_path = excluded.file_path,
+                size_bytes = excluded.size_bytes,
+                last_accessed_at = excluded.last_accessed_at
+            "#,
+            params![id, cache_kind, source_hash, file_path, size_bytes as i64, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_cache_stats(&self) -> DbResult<CacheStats> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let (total_entries, total_bytes): (i64, i64) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM cache_entries",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let thumbnail_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM cache_entries WHERE cache_kind = 'Thumbnail'",
+            [],
+            |row| row.get(0),
+        )?;
+        let proxy_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM cache_entries WHERE cache_kind = 'Proxy'",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(CacheStats {
+            total_entries: total_entries as usize,
+            total_bytes: total_bytes as u64,
+            thumbnail_count: thumbnail_count as usize,
+            proxy_count: proxy_count as usize,
+        })
+    }
+
     pub fn clear_cache_entries(&self) -> DbResult<CacheCleanupReport> {
         let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let mut stmt = conn.prepare("SELECT file_path FROM cache_entries")?;
+        let paths: Vec<String> = stmt
+            .query_map([], |row| row.get(0))?
+            .filter_map(|r| r.ok())
+            .collect();
+        for p in paths {
+            let _ = std::fs::remove_file(&p);
+        }
+
         let (count, bytes): (i64, i64) = conn.query_row(
             "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM cache_entries",
             [],

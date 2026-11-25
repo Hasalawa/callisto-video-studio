@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import {
   BackupInfo,
+  CacheCleanupReport,
+  CacheStats,
   Clip,
   CreateProjectRequest,
   ExportJobRecord,
@@ -511,23 +513,40 @@ export const CallistoIPC = {
       Math.round(project.settings.frame_rate.num / project.settings.frame_rate.den)
     );
     const name = filePath.split(/[\\/]/).pop() || 'Imported_Media';
+    const durationSecs = kind === 'Image' ? 5.0 : 10.0;
+    const peaks =
+      kind === 'Image'
+        ? []
+        : Array.from({ length: 48 }, (_, i) =>
+            Number((0.2 + 0.7 * Math.abs(Math.sin((i + name.length) * 0.45))).toFixed(3))
+          );
+
+    const assetId = makeId('asset');
     const newAsset: MediaAsset = {
-      id: makeId('asset'),
+      id: assetId,
       name,
       absolute_path: filePath,
       relative_path: name,
       media_kind: kind,
       extension: ext,
-      duration_frames: kind === 'Image' ? fpsBase * 5 : fpsBase * 10,
+      duration_frames: Math.round(durationSecs * fpsBase),
+      duration_secs: durationSecs,
       width: kind === 'Audio' ? null : 1920,
       height: kind === 'Audio' ? null : 1080,
+      codec_name: kind === 'Video' ? 'h264' : kind === 'Audio' ? 'pcm_s16le' : ext,
+      pixel_format: kind === 'Audio' ? null : 'yuv420p',
       audio_channels: kind === 'Image' ? null : 2,
       sample_rate: kind === 'Image' ? null : 48000,
+      bitrate_kbps: kind === 'Video' ? 14500 : kind === 'Audio' ? 1536 : null,
       file_size_bytes: 24_500_000,
       fingerprint: makeId('sha256'),
       is_missing: false,
-      proxy_path: null,
-      thumbnail_path: null,
+      proxy_path: project.settings.proxy_enabled
+        ? `D:/CallistoProjects/.callisto/cache/proxies/${assetId}_proxy.mp4`
+        : null,
+      proxy_status: project.settings.proxy_enabled ? 'Ready' : 'None',
+      thumbnail_path: `D:/CallistoProjects/.callisto/cache/thumbnails/${assetId}.png`,
+      waveform_peaks: peaks,
       folder: kind === 'Image' ? 'Images' : kind,
       imported_at: new Date().toISOString(),
     };
@@ -536,6 +555,79 @@ export const CallistoIPC = {
       ...project,
       metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
       media_assets: [...project.media_assets, newAsset],
+    };
+  },
+
+  async generateAssetProxy(project: ProjectDocument, assetId: string): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('generate_asset_proxy', { project, assetId });
+    }
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      media_assets: project.media_assets.map((a) =>
+        a.id === assetId
+          ? {
+              ...a,
+              proxy_path: `D:/CallistoProjects/.callisto/cache/proxies/${a.id}_proxy.mp4`,
+              proxy_status: 'Ready',
+            }
+          : a
+      ),
+    };
+  },
+
+  async organizeMediaAsset(
+    project: ProjectDocument,
+    assetId: string,
+    folder: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('organize_media_asset', { project, assetId, folder });
+    }
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true },
+      media_assets: project.media_assets.map((a) =>
+        a.id === assetId ? { ...a, folder: folder.trim() } : a
+      ),
+    };
+  },
+
+  async createSampleMediaFiles(project: ProjectDocument): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('create_sample_media_files', { project });
+    }
+    let next = await this.registerMediaAsset(
+      project,
+      'D:/CallistoSampleMedia/Callisto_Studio_Reel_1080p.mp4'
+    );
+    next = await this.registerMediaAsset(
+      next,
+      'D:/CallistoSampleMedia/Callisto_Score_48kHz_Stereo.wav'
+    );
+    return next;
+  },
+
+  async getCacheStatistics(): Promise<CacheStats> {
+    if (isTauriRuntime()) {
+      return invoke<CacheStats>('get_cache_statistics');
+    }
+    return {
+      total_entries: 4,
+      total_bytes: 2_450_000,
+      thumbnail_count: 2,
+      proxy_count: 2,
+    };
+  },
+
+  async clearApplicationCache(): Promise<CacheCleanupReport> {
+    if (isTauriRuntime()) {
+      return invoke<CacheCleanupReport>('clear_application_cache');
+    }
+    return {
+      entries_removed: 4,
+      bytes_freed: 2_450_000,
     };
   },
 

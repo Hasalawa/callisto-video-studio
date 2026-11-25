@@ -10,7 +10,9 @@ export const SettingsModal: React.FC = () => {
 
   const preferences = useProjectStore((s) => s.preferences);
   const systemCapabilities = useProjectStore((s) => s.systemCapabilities);
+  const cacheStats = useProjectStore((s) => s.cacheStats);
   const updatePreferences = useProjectStore((s) => s.updatePreferences);
+  const purgeApplicationCache = useProjectStore((s) => s.purgeApplicationCache);
 
   const [formState, setFormState] = useState<UserPreferences>({
     theme: 'callisto-dark',
@@ -97,6 +99,26 @@ export const SettingsModal: React.FC = () => {
           </div>
 
           {/* Preferences Controls */}
+          <div className="p-3.5 rounded bg-callisto-surface border border-callisto-border flex items-center justify-between">
+            <div>
+              <p className="font-semibold text-white">
+                Media Cache Registry (Thumbnails & Quarter-Res Proxies)
+              </p>
+              <p className="text-[11px] font-mono text-callisto-muted">
+                {cacheStats
+                  ? `${cacheStats.total_entries} files (${cacheStats.thumbnail_count} thumbnails, ${cacheStats.proxy_count} proxies) · ${(cacheStats.total_bytes / 1024).toFixed(1)} KB used`
+                  : '0 files cached'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => purgeApplicationCache()}
+              className="px-3 py-1.5 rounded bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white font-medium transition-colors"
+            >
+              Purge Media Cache
+            </button>
+          </div>
+
           <div className="grid grid-cols-2 gap-4">
             <label className="space-y-1">
               <span className="text-callisto-muted">Autosave Interval (Seconds)</span>

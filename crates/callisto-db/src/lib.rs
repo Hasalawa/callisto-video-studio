@@ -3,8 +3,8 @@ pub mod repository;
 
 pub use migrations::{run_migrations, LATEST_SCHEMA_VERSION};
 pub use repository::{
-    CacheCleanupReport, CallistoDatabase, DbError, DbResult, ExportJobRecord, RecentProjectRecord,
-    UserPreferences,
+    CacheCleanupReport, CacheStats, CallistoDatabase, DbError, DbResult, ExportJobRecord,
+    RecentProjectRecord, UserPreferences,
 };
 
 #[cfg(test)]
@@ -69,5 +69,20 @@ mod tests {
         let jobs = db.list_export_jobs("proj-001").expect("list export jobs");
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].codec, "H.264");
+
+        // Verify Phase 2 Cache Registry & Cleanup
+        db.record_cache_entry("thumb-1", "Thumbnail", "hash-1", "D:/cache/thumb1.png", 12400)
+            .expect("record thumb");
+        db.record_cache_entry("proxy-1", "Proxy", "hash-1", "D:/cache/proxy1.mp4", 450000)
+            .expect("record proxy");
+        let stats = db.get_cache_stats().expect("get cache stats");
+        assert_eq!(stats.total_entries, 2);
+        assert_eq!(stats.thumbnail_count, 1);
+        assert_eq!(stats.proxy_count, 1);
+        assert_eq!(stats.total_bytes, 462400);
+
+        let report = db.clear_cache_entries().expect("clear cache");
+        assert_eq!(report.entries_removed, 2);
+        assert_eq!(report.bytes_freed, 462400);
     }
 }

@@ -1,4 +1,7 @@
 use crate::error::{CallistoError, CallistoResult};
+use crate::media_processor::{
+    extract_waveform_peaks, generate_proxy_media, generate_thumbnail_png, probe_media_file,
+};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,6 +16,20 @@ pub enum MediaKind {
     Image,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProxyStatus {
+    None,
+    Generating,
+    Ready,
+    Failed,
+}
+
+impl Default for ProxyStatus {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaAsset {
     pub id: String,
@@ -22,15 +39,27 @@ pub struct MediaAsset {
     pub media_kind: MediaKind,
     pub extension: String,
     pub duration_frames: i64,
+    #[serde(default)]
+    pub duration_secs: f64,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    #[serde(default)]
+    pub codec_name: Option<String>,
+    #[serde(default)]
+    pub pixel_format: Option<String>,
     pub audio_channels: Option<u16>,
     pub sample_rate: Option<u32>,
+    #[serde(default)]
+    pub bitrate_kbps: Option<u32>,
     pub file_size_bytes: u64,
     pub fingerprint: String,
     pub is_missing: bool,
     pub proxy_path: Option<String>,
+    #[serde(default)]
+    pub proxy_status: ProxyStatus,
     pub thumbnail_path: Option<String>,
+    #[serde(default)]
+    pub waveform_peaks: Vec<f32>,
     pub folder: String,
     pub imported_at: DateTime<Utc>,
 }
@@ -64,8 +93,9 @@ impl MediaAsset {
         }
     }
 
-    /// Inspects a file on disk without loading the entire file into RAM.
-    /// Reads only file metadata and up to the first 64 KB for fast fingerprinting.
+    /// Inspects a real media file on disk without loading the entire file into RAM.
+    /// Validates the file exists, parses real container/header metadata, extracts waveform peaks,
+    /// and computes a fast 64 KB + file-size SHA-256 fingerprint.
     pub fn from_path(
         file_path: &Path,
         project_dir: Option<&Path>,
@@ -86,21 +116,39 @@ impl MediaAsset {
 
         let media_kind = Self::classify_extension(&ext)?;
 
+        if !file_path.exists() || !file_path.is_file() {
+            return Err(CallistoError::NotFound(format!(
+                "Media file does not exist on disk: {}",
+                file_path.display()
+            )));
+        }
+
+        let meta = fs::metadata(file_path)?;
+        let file_size_bytes = meta.len();
+        if file_size_bytes == 0 {
+            return Err(CallistoError::ValidationError(format!(
+                "Media file '{}' is empty (0 bytes)",
+                file_path.display()
+            )));
+        }
+
+        let fingerprint = compute_fast_fingerprint(file_path, file_size_bytes)?;
+        let probed = probe_media_file(file_path, media_kind)?;
+
+        let fps = default_fps_base.max(1);
+        let duration_frames = ((probed.duration_secs * fps as f64).round() as i64).max(fps);
+
+        let waveform_peaks = if matches!(media_kind, MediaKind::Audio | MediaKind::Video) {
+            extract_waveform_peaks(file_path, 48).unwrap_or_else(|_| vec![0.25; 48])
+        } else {
+            Vec::new()
+        };
+
         let name = file_path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("Untitled Asset")
             .to_string();
-
-        let exists = file_path.exists() && file_path.is_file();
-        let (file_size_bytes, fingerprint) = if exists {
-            let meta = fs::metadata(file_path)?;
-            let size = meta.len();
-            let fp = compute_fast_fingerprint(file_path, size)?;
-            (size, fp)
-        } else {
-            (0, format!("offline-{}", Uuid::new_v4()))
-        };
 
         let relative_path = project_dir.and_then(|base| {
             file_path
@@ -108,18 +156,6 @@ impl MediaAsset {
                 .ok()
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
         });
-
-        let (default_duration, width, height, audio_channels, sample_rate) = match media_kind {
-            MediaKind::Video => (
-                default_fps_base * 10,
-                Some(1920),
-                Some(1080),
-                Some(2),
-                Some(48000),
-            ),
-            MediaKind::Audio => (default_fps_base * 15, None, None, Some(2), Some(48000)),
-            MediaKind::Image => (default_fps_base * 5, Some(1920), Some(1080), None, None),
-        };
 
         let folder = match media_kind {
             MediaKind::Video => "Video".to_string(),
@@ -134,19 +170,48 @@ impl MediaAsset {
             relative_path,
             media_kind,
             extension: ext,
-            duration_frames: default_duration,
-            width,
-            height,
-            audio_channels,
-            sample_rate,
+            duration_frames,
+            duration_secs: probed.duration_secs,
+            width: probed.width,
+            height: probed.height,
+            codec_name: Some(probed.codec_name),
+            pixel_format: probed.pixel_format,
+            audio_channels: probed.audio_channels,
+            sample_rate: probed.sample_rate,
+            bitrate_kbps: probed.bitrate_kbps,
             file_size_bytes,
             fingerprint,
-            is_missing: !exists,
+            is_missing: false,
             proxy_path: None,
+            proxy_status: ProxyStatus::None,
             thumbnail_path: None,
+            waveform_peaks,
             folder,
             imported_at: Utc::now(),
         })
+    }
+
+    /// Generates and attaches a physical PNG thumbnail file inside `<cache_dir>/thumbnails/`.
+    pub fn ensure_thumbnail(&mut self, cache_dir: &Path) -> CallistoResult<String> {
+        let thumb_path = generate_thumbnail_png(self, cache_dir)?;
+        self.thumbnail_path = Some(thumb_path.clone());
+        Ok(thumb_path)
+    }
+
+    /// Generates and attaches a physical proxy media file inside `<cache_dir>/proxies/`.
+    pub fn generate_proxy(&mut self, cache_dir: &Path) -> CallistoResult<(String, u64)> {
+        self.proxy_status = ProxyStatus::Generating;
+        match generate_proxy_media(self, cache_dir) {
+            Ok((path, size)) => {
+                self.proxy_path = Some(path.clone());
+                self.proxy_status = ProxyStatus::Ready;
+                Ok((path, size))
+            }
+            Err(e) => {
+                self.proxy_status = ProxyStatus::Failed;
+                Err(e)
+            }
+        }
     }
 
     /// Resolves whether the media file exists on disk (either via absolute_path or relative_path).

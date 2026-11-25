@@ -22,6 +22,11 @@ export const PreviewMonitorPanel: React.FC = () => {
 
   const project = useProjectStore((s) => s.project);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
+  const previewAssetId = useProjectStore((s) => s.previewAssetId);
+  const setPreviewAssetId = useProjectStore((s) => s.setPreviewAssetId);
+
+  const previewAsset =
+    project.media_assets.find((a) => a.id === previewAssetId) ?? null;
 
   const isPlaying = useWorkspaceStore((s) => s.isPlaying);
   const togglePlay = useWorkspaceStore((s) => s.togglePlay);
@@ -257,11 +262,23 @@ export const PreviewMonitorPanel: React.FC = () => {
       {/* Top Monitor Header */}
       <div className="h-9 bg-callisto-surface border-b border-callisto-border px-3 flex items-center justify-between text-xs">
         <div className="flex items-center space-x-2">
-          <span className="font-semibold text-callisto-text">Program Monitor</span>
-          <span className="text-[11px] text-callisto-muted font-mono">
-            ({project.settings.aspect_ratio.num}:{project.settings.aspect_ratio.den} ·{' '}
-            {project.settings.color_space})
+          <span className="font-semibold text-callisto-text">
+            {previewAsset ? `Source Monitor: ${previewAsset.name}` : 'Program Monitor'}
           </span>
+          {previewAsset ? (
+            <button
+              type="button"
+              onClick={() => setPreviewAssetId(null)}
+              className="text-[10px] px-2 py-0.5 rounded bg-violet-500/20 text-violet-300 hover:bg-violet-500 hover:text-white"
+            >
+              Return to Sequence
+            </button>
+          ) : (
+            <span className="text-[11px] text-callisto-muted font-mono">
+              ({project.settings.aspect_ratio.num}:{project.settings.aspect_ratio.den} ·{' '}
+              {project.settings.color_space})
+            </span>
+          )}
         </div>
 
         <div className="flex items-center space-x-2">

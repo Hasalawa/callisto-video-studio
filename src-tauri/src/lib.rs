@@ -49,6 +49,10 @@ pub fn run() {
             commands::detect_missing_media,
             commands::relink_missing_media,
             commands::register_media_asset,
+            commands::generate_asset_proxy,
+            commands::organize_media_asset,
+            commands::create_sample_media_files,
+            commands::get_cache_statistics,
             commands::add_timeline_track,
             commands::add_timeline_clip,
             commands::split_timeline_clip,
@@ -65,7 +69,10 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use callisto_core::{Clip, FrameRate, MediaAsset, ProjectDocument, ProjectService, ProjectSettings};
+    use callisto_core::{
+        build_minimal_isobmff_mp4, Clip, FrameRate, MediaAsset, ProjectDocument, ProjectService,
+        ProjectSettings,
+    };
     use std::fs;
     use tempfile::tempdir;
 
@@ -75,7 +82,7 @@ mod tests {
         let storage_path = dir.path().join("app_data");
         let project_file = dir.path().join("Persistence_Verify.cvsproj");
         let sample_media = dir.path().join("camera_roll.mp4");
-        fs::write(&sample_media, b"non-destructive-sample-video-bytes").unwrap();
+        fs::write(&sample_media, build_minimal_isobmff_mp4(1920, 1080, 120)).unwrap();
 
         let project_id: String;
 

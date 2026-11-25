@@ -21,5 +21,6 @@ chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 sha2 = "0.10"
+png = "0.18"
 rusqlite = { version = "0.32", features = ["bundled", "chrono"] }
 tempfile = "3.13"

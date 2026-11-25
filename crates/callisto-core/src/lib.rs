@@ -1,5 +1,6 @@
 pub mod error;
 pub mod media;
+pub mod media_processor;
 pub mod plugin;
 pub mod project;
 pub mod service;
@@ -7,7 +8,11 @@ pub mod time;
 pub mod timeline;
 
 pub use error::{CallistoError, CallistoResult};
-pub use media::{MediaAsset, MediaKind, MissingMediaReport};
+pub use media::{MediaAsset, MediaKind, MissingMediaReport, ProxyStatus};
+pub use media_processor::{
+    build_minimal_isobmff_mp4, build_valid_pcm_wav, extract_waveform_peaks, generate_proxy_media,
+    generate_thumbnail_png, probe_media_file, ProbedMediaMetadata,
+};
 pub use plugin::{PluginCategory, PluginManifest, PluginPermission};
 pub use project::{
     AspectRatio, ProjectDocument, ProjectMetadata, ProjectSettings, CALLISTO_APP_VERSION,
@@ -124,14 +129,17 @@ mod tests {
     fn test_missing_media_detection_and_relinking() {
         let dir = tempdir().expect("tempdir");
         let media_path = dir.path().join("intro_clip.mp4");
-        fs::write(&media_path, b"fake-mp4-header-bytes-for-non-destructive-test")
-            .expect("write test media");
+        let real_mp4_bytes = build_minimal_isobmff_mp4(1920, 1080, 180);
+        fs::write(&media_path, &real_mp4_bytes).expect("write real test mp4");
 
         let mut project =
             ProjectDocument::new("Documentary Cut", ProjectSettings::default()).unwrap();
         let asset = MediaAsset::from_path(&media_path, Some(dir.path()), 30).expect("import asset");
         let asset_id = asset.id.clone();
         assert!(!asset.is_missing);
+        assert_eq!(asset.width, Some(1920));
+        assert_eq!(asset.height, Some(1080));
+        assert_eq!(asset.duration_frames, 180);
         assert_eq!(asset.relative_path.as_deref(), Some("intro_clip.mp4"));
         project.media_assets.push(asset);
 
@@ -150,6 +158,63 @@ mod tests {
             .expect("relink asset");
         assert!(!project.media_assets[0].is_missing);
         assert_eq!(project.media_assets[0].name, "intro_clip_relocated.mp4");
+    }
+
+    #[test]
+    fn test_real_media_import_metadata_thumbnail_waveform_and_proxy() {
+        let dir = tempdir().expect("tempdir");
+        let cache_dir = dir.path().join("cache");
+
+        // 1. Real MP4 Video file (1280x720, 150 frames @ 30fps = 5.0s)
+        let video_path = dir.path().join("scene_01.mp4");
+        fs::write(&video_path, build_minimal_isobmff_mp4(1280, 720, 150)).unwrap();
+        let mut video_asset =
+            MediaAsset::from_path(&video_path, Some(dir.path()), 30).expect("import real mp4");
+        assert_eq!(video_asset.media_kind, MediaKind::Video);
+        assert_eq!(video_asset.width, Some(1280));
+        assert_eq!(video_asset.height, Some(720));
+        assert_eq!(video_asset.duration_frames, 150);
+
+        let thumb_path = video_asset
+            .ensure_thumbnail(&cache_dir)
+            .expect("generate video thumbnail");
+        assert!(std::path::Path::new(&thumb_path).exists());
+
+        let (proxy_path, proxy_size) = video_asset
+            .generate_proxy(&cache_dir)
+            .expect("generate video proxy");
+        assert!(std::path::Path::new(&proxy_path).exists());
+        assert!(proxy_size > 50);
+        assert_eq!(video_asset.proxy_status, ProxyStatus::Ready);
+
+        // 2. Real PCM WAV Audio file (48000 Hz stereo, 90 frames @ 30fps = 3.0s)
+        let audio_path = dir.path().join("dialogue_take1.wav");
+        fs::write(&audio_path, build_valid_pcm_wav(48000, 90)).unwrap();
+        let audio_asset =
+            MediaAsset::from_path(&audio_path, Some(dir.path()), 30).expect("import real wav");
+        assert_eq!(audio_asset.media_kind, MediaKind::Audio);
+        assert_eq!(audio_asset.sample_rate, Some(48000));
+        assert_eq!(audio_asset.audio_channels, Some(2));
+        assert_eq!(audio_asset.duration_frames, 90);
+        assert_eq!(audio_asset.waveform_peaks.len(), 48);
+        assert!(audio_asset.waveform_peaks.iter().any(|&p| p > 0.3));
+
+        // 3. Real PNG Image file (verify image dimension probing from generated thumbnail)
+        let image_asset = MediaAsset::from_path(
+            std::path::Path::new(&thumb_path),
+            Some(&cache_dir),
+            30,
+        )
+        .expect("import real png");
+        assert_eq!(image_asset.media_kind, MediaKind::Image);
+        assert_eq!(image_asset.width, Some(160));
+        assert_eq!(image_asset.height, Some(90));
+        assert_eq!(image_asset.codec_name.as_deref(), Some("png"));
+
+        // 4. Reject invalid/corrupted file gracefully
+        let bad_png = dir.path().join("corrupted.png");
+        fs::write(&bad_png, b"not-a-valid-png-header").unwrap();
+        assert!(MediaAsset::from_path(&bad_png, None, 30).is_err());
     }
 
     #[test]

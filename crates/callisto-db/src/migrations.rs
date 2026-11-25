@@ -1,6 +1,6 @@
 use rusqlite::{Connection, Result as SqlResult};
 
-pub const LATEST_SCHEMA_VERSION: i32 = 1;
+pub const LATEST_SCHEMA_VERSION: i32 = 2;
 
 const MIGRATION_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -149,6 +149,27 @@ pub fn run_migrations(conn: &mut Connection) -> SqlResult<i32> {
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, datetime('now'))",
             [1],
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 2 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            r#"
+            ALTER TABLE media_assets ADD COLUMN codec_name TEXT;
+            ALTER TABLE media_assets ADD COLUMN pixel_format TEXT;
+            ALTER TABLE media_assets ADD COLUMN audio_channels INTEGER;
+            ALTER TABLE media_assets ADD COLUMN sample_rate INTEGER;
+            ALTER TABLE media_assets ADD COLUMN bitrate_kbps INTEGER;
+            ALTER TABLE media_assets ADD COLUMN proxy_status TEXT NOT NULL DEFAULT 'None';
+            ALTER TABLE media_assets ADD COLUMN folder TEXT NOT NULL DEFAULT 'Video';
+            ALTER TABLE media_assets ADD COLUMN waveform_json TEXT NOT NULL DEFAULT '[]';
+            "#,
+        )?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, datetime('now'))",
+            [2],
         )?;
         tx.commit()?;
     }

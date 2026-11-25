@@ -2,7 +2,7 @@
 
 **Product**: Callisto Video Studio  
 **Organization**: Callisto Software Solution  
-**Current Phase**: Phase 1 — Foundation (Active & Verified)
+**Current Phase**: Phase 2 — Media Management (Active & Verified)
 
 ---
 
@@ -44,12 +44,12 @@ flowchart LR
 
 ---
 
-## Phase 2: Media Management (Next Phase)
-- Native FFmpeg stream probing (`ffprobe` / `libavformat`) for container duration, codec name, pixel format, color space, bit depth, and audio stream layout.
-- Background thumbnail strip extraction stored in `.callisto/cache/thumbnails/`.
-- High-resolution audio peak waveform generation (`.peaks` binary cache) for multi-zoom timeline rendering.
-- Automatic background proxy transcoding (low-bitrate quarter-resolution H.264 / ProRes proxies) with instant toggle between Original and Proxy playback.
-- Folder bins, color tags, and smart collections in SQLite.
+## Phase 2: Media Management (Completed & Verified)
+- [x] Real container & header stream probing (`probe_media_file` supporting `ffprobe` and native binary parsing for ISO-BMFF `MP4`/`MOV`, RIFF `WAV`/`AVI`/`WebP`, `PNG`, `JPEG`, `BMP`, `FLAC`, `OGG`, `MP3`) extracting duration, resolution, codec, pixel format, audio channels, sample rate, and bitrate without loading large files into RAM.
+- [x] Physical 160×90 RGBA PNG thumbnail extraction (`generate_thumbnail_png`) stored in `.callisto/cache/thumbnails/` and indexed in SQLite `cache_entries`.
+- [x] Real PCM audio peak waveform extraction (`extract_waveform_peaks`) computing 48 normalized amplitude buckets via file seeking, rendered in both the Media Library and Timeline Audio clips.
+- [x] Quarter-resolution proxy media generation (`generate_proxy_media`) stored in `.callisto/cache/proxies/` with proxy status badges (`None`, `Generating`, `Ready`, `Failed`).
+- [x] Folder bins (`Video`, `Audio`, `Images`, `B-Roll`, `VFX`), search by name/extension/codec, drag-and-drop & file browser importing, Source Monitor asset previewing, cache usage statistics & purge, and missing-media relinking.
 
 ---
 

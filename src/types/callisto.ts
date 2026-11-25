@@ -1,4 +1,5 @@
 export type MediaKind = 'Video' | 'Audio' | 'Image';
+export type ProxyStatus = 'None' | 'Generating' | 'Ready' | 'Failed';
 export type TrackKind = 'Video' | 'Audio' | 'Text';
 export type ActiveTool = 'select' | 'split' | 'trim' | 'crop' | 'text' | 'shape' | 'hand';
 export type PlaybackQuality = 'Full' | 'Half' | 'Quarter';
@@ -22,17 +23,35 @@ export interface MediaAsset {
   media_kind: MediaKind;
   extension: string;
   duration_frames: number;
+  duration_secs?: number;
   width: number | null;
   height: number | null;
+  codec_name?: string | null;
+  pixel_format?: string | null;
   audio_channels: number | null;
   sample_rate: number | null;
+  bitrate_kbps?: number | null;
   file_size_bytes: number;
   fingerprint: string;
   is_missing: boolean;
   proxy_path: string | null;
+  proxy_status?: ProxyStatus;
   thumbnail_path: string | null;
+  waveform_peaks?: number[];
   folder: string;
   imported_at: string;
+}
+
+export interface CacheStats {
+  total_entries: number;
+  total_bytes: number;
+  thumbnail_count: number;
+  proxy_count: number;
+}
+
+export interface CacheCleanupReport {
+  entries_removed: number;
+  bytes_freed: number;
 }
 
 export interface MissingMediaReport {

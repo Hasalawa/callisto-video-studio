@@ -272,18 +272,24 @@ export const TimelinePanel: React.FC = () => {
                           </span>
                         </div>
 
-                        {/* Simulated Audio Waveform or Filmstrip ticks */}
+                        {/* Probed Audio Waveform or Filmstrip ticks */}
                         {track.kind === 'Audio' ? (
-                          <div className="h-3 flex items-end space-x-0.5 opacity-70 overflow-hidden">
-                            {Array.from({ length: 28 }).map((_, i) => (
-                              <span
-                                key={i}
-                                style={{
-                                  height: `${25 + ((i * 37) % 75)}%`,
-                                }}
-                                className="w-1 bg-emerald-200 rounded-t"
-                              />
-                            ))}
+                          <div className="h-3 flex items-end space-x-0.5 opacity-80 overflow-hidden">
+                            {(
+                              project.media_assets.find((a) => a.id === clip.asset_id)
+                                ?.waveform_peaks ??
+                              Array.from({ length: 28 }, (_, i) => 0.25 + ((i * 37) % 75) / 100)
+                            )
+                              .slice(0, 32)
+                              .map((peak, i) => (
+                                <span
+                                  key={i}
+                                  style={{
+                                    height: `${Math.max(20, Math.round(peak * 100))}%`,
+                                  }}
+                                  className="w-1 bg-emerald-200 rounded-t"
+                                />
+                              ))}
                           </div>
                         ) : (
                           <div className="flex items-center justify-between text-[9px] font-mono text-white/75">

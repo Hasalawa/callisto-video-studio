@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.2.0] - 2026-11-25 (Phase 2: Media Management Release)
+
+### Added
+- **Real Media Probing Engine (`callisto-core::media_processor`)**:
+  - Native binary container & header parser + `ffprobe` integration supporting Video (`MP4`, `MOV`, `MKV`, `WebM`, `AVI`), Audio (`WAV`, `MP3`, `AAC`, `FLAC`, `OGG`), and Images (`PNG`, `JPEG`, `JPG`, `WebP`, `BMP`).
+  - Extracts real container duration (`mvhd` timescale/duration, RIFF `WAVE` `fmt `/`data` chunks), pixel dimensions (`tkhd`, `IHDR`, JPEG `SOF0`, BMP DIB header), codec name, pixel format, audio channels, sample rate, and bitrate using bounded file reads and `Seek` without loading large files into RAM.
+  - Rejects corrupted or invalid media files gracefully with structured validation errors.
+- **Thumbnail, Audio Waveform & Proxy Generation**:
+  - Generates physical 160×90 RGBA `.png` thumbnail files on disk under `<app_data>/cache/thumbnails/` using real PNG decoding/downscaling, FFmpeg frame extraction, or stream waveform spectrograms.
+  - Extracts 48-bucket normalized audio waveform peaks from real audio sample data via `SeekFrom::Start` and renders waveforms in both the Media Library and Timeline audio tracks.
+  - Generates quarter-resolution proxy files under `<app_data>/cache/proxies/` with `ProxyStatus` tracking (`None`, `Generating`, `Ready`, `Failed`).
+- **SQLite Schema Migration V2 & Cache Manager (`callisto-db`)**:
+  - Added Migration V2 extending `media_assets` with `codec_name`, `pixel_format`, `audio_channels`, `sample_rate`, `bitrate_kbps`, `proxy_status`, `folder`, and `waveform_json`.
+  - Added `record_cache_entry`, `get_cache_stats`, and physical file deletion in `clear_cache_entries`.
+- **Upgraded Media Library, Source Preview & Cache UI**:
+  - Added drag-and-drop file importing, native file browser input, real sample MP4/WAV generator, folder bins (`Video`, `Audio`, `Images`, `B-Roll`, `VFX`), background worker counter, Source Monitor preview mode, proxy generation trigger, and Media Cache statistics/purge in Settings.
+
+---
+
 ## [0.1.0] - 2026-11-25 (Phase 1: Foundation Release)
 
 ### Added
