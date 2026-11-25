@@ -1,0 +1,216 @@
+use crate::error::{CallistoError, CallistoResult};
+use crate::media::{MediaAsset, MissingMediaReport};
+use crate::time::FrameRate;
+use crate::timeline::Sequence;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use uuid::Uuid;
+
+pub const CURRENT_CVSPROJ_SCHEMA_VERSION: u32 = 1;
+pub const CALLISTO_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AspectRatio {
+    pub num: u32,
+    pub den: u32,
+}
+
+impl AspectRatio {
+    pub const WIDESCREEN_16_9: AspectRatio = AspectRatio { num: 16, den: 9 };
+    pub const VERTICAL_9_16: AspectRatio = AspectRatio { num: 9, den: 16 };
+    pub const SQUARE_1_1: AspectRatio = AspectRatio { num: 1, den: 1 };
+    pub const CINEMA_21_9: AspectRatio = AspectRatio { num: 21, den: 9 };
+    pub const STANDARD_4_3: AspectRatio = AspectRatio { num: 4, den: 3 };
+}
+
+impl Default for AspectRatio {
+    fn default() -> Self {
+        Self::WIDESCREEN_16_9
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectMetadata {
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub description: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub file_path: Option<String>,
+    pub dirty: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectSettings {
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate: FrameRate,
+    pub aspect_ratio: AspectRatio,
+    pub color_space: String,
+    pub audio_sample_rate: u32,
+    pub audio_channels: u16,
+    pub autosave_interval_secs: u32,
+    pub proxy_enabled: bool,
+}
+
+impl Default for ProjectSettings {
+    fn default() -> Self {
+        Self {
+            width: 1920,
+            height: 1080,
+            frame_rate: FrameRate::FPS_30,
+            aspect_ratio: AspectRatio::WIDESCREEN_16_9,
+            color_space: "Rec.709".to_string(),
+            audio_sample_rate: 48000,
+            audio_channels: 2,
+            autosave_interval_secs: 60,
+            proxy_enabled: false,
+        }
+    }
+}
+
+/// The root `.cvsproj` manifest structure.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectDocument {
+    pub schema_version: u32,
+    pub app_version: String,
+    pub metadata: ProjectMetadata,
+    pub settings: ProjectSettings,
+    pub media_assets: Vec<MediaAsset>,
+    pub sequences: Vec<Sequence>,
+    pub active_sequence_id: String,
+}
+
+impl ProjectDocument {
+    pub fn new(name: impl Into<String>, settings: ProjectSettings) -> CallistoResult<Self> {
+        let name_str = name.into().trim().to_string();
+        if name_str.is_empty() {
+            return Err(CallistoError::ValidationError(
+                "Project name cannot be empty".to_string(),
+            ));
+        }
+        if settings.width == 0 || settings.height == 0 {
+            return Err(CallistoError::ValidationError(
+                "Project resolution width and height must be positive".to_string(),
+            ));
+        }
+        FrameRate::new(settings.frame_rate.num, settings.frame_rate.den)?;
+
+        let now = Utc::now();
+        let main_sequence = Sequence::new_default(
+            "Main Sequence",
+            settings.width,
+            settings.height,
+            settings.frame_rate,
+        );
+        let active_sequence_id = main_sequence.id.clone();
+
+        Ok(Self {
+            schema_version: CURRENT_CVSPROJ_SCHEMA_VERSION,
+            app_version: CALLISTO_APP_VERSION.to_string(),
+            metadata: ProjectMetadata {
+                id: Uuid::new_v4().to_string(),
+                name: name_str,
+                author: "Callisto Studio User".to_string(),
+                description: String::new(),
+                created_at: now,
+                updated_at: now,
+                file_path: None,
+                dirty: false,
+            },
+            settings,
+            media_assets: Vec::new(),
+            sequences: vec![main_sequence],
+            active_sequence_id,
+        })
+    }
+
+    pub fn validate(&self) -> CallistoResult<()> {
+        if self.schema_version > CURRENT_CVSPROJ_SCHEMA_VERSION || self.schema_version == 0 {
+            return Err(CallistoError::UnsupportedSchemaVersion(
+                self.schema_version,
+                CURRENT_CVSPROJ_SCHEMA_VERSION,
+            ));
+        }
+        if self.metadata.name.trim().is_empty() {
+            return Err(CallistoError::ValidationError(
+                "Project name cannot be empty".to_string(),
+            ));
+        }
+        FrameRate::new(self.settings.frame_rate.num, self.settings.frame_rate.den)?;
+        if self.sequences.is_empty() {
+            return Err(CallistoError::ValidationError(
+                "Project must contain at least one sequence".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn active_sequence(&self) -> &Sequence {
+        self.sequences
+            .iter()
+            .find(|s| s.id == self.active_sequence_id)
+            .unwrap_or(&self.sequences[0])
+    }
+
+    pub fn active_sequence_mut(&mut self) -> &mut Sequence {
+        let id = self.active_sequence_id.clone();
+        if self.sequences.iter().any(|s| s.id == id) {
+            self.sequences.iter_mut().find(|s| s.id == id).unwrap()
+        } else {
+            &mut self.sequences[0]
+        }
+    }
+
+    /// Scans all registered media assets and updates `is_missing` flags.
+    pub fn detect_missing_media(&mut self, project_dir: Option<&Path>) -> Vec<MissingMediaReport> {
+        let mut missing = Vec::new();
+        for asset in &mut self.media_assets {
+            if !asset.resolve_on_disk(project_dir) {
+                missing.push(MissingMediaReport {
+                    asset_id: asset.id.clone(),
+                    name: asset.name.clone(),
+                    last_known_path: asset.absolute_path.clone(),
+                    relative_path: asset.relative_path.clone(),
+                });
+            }
+        }
+        missing
+    }
+
+    /// Relinks a missing media asset to a new file path on disk without altering the original file.
+    pub fn relink_media_asset(
+        &mut self,
+        asset_id: &str,
+        new_path: &Path,
+        project_dir: Option<&Path>,
+    ) -> CallistoResult<()> {
+        if !new_path.exists() || !new_path.is_file() {
+            return Err(CallistoError::NotFound(format!(
+                "Relink target file does not exist: {}",
+                new_path.display()
+            )));
+        }
+        let fps_base = self.settings.frame_rate.timecode_base();
+        let inspected = MediaAsset::from_path(new_path, project_dir, fps_base)?;
+
+        let asset = self
+            .media_assets
+            .iter_mut()
+            .find(|a| a.id == asset_id)
+            .ok_or_else(|| CallistoError::NotFound(format!("Media asset '{}' not found", asset_id)))?;
+
+        asset.absolute_path = inspected.absolute_path;
+        asset.relative_path = inspected.relative_path;
+        asset.name = inspected.name;
+        asset.extension = inspected.extension;
+        asset.file_size_bytes = inspected.file_size_bytes;
+        asset.fingerprint = inspected.fingerprint;
+        asset.is_missing = false;
+        self.metadata.updated_at = Utc::now();
+        self.metadata.dirty = true;
+        Ok(())
+    }
+}

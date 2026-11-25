@@ -1,0 +1,101 @@
+# Callisto Video Studio — Product Roadmap & Implementation Plan
+
+**Product**: Callisto Video Studio  
+**Organization**: Callisto Software Solution  
+**Current Phase**: Phase 1 — Foundation (Active & Verified)
+
+---
+
+## Phase Overview
+
+```mermaid
+flowchart LR
+    P1["Phase 1: Foundation"] --> P2["Phase 2: Media Management"]
+    P2 --> P3["Phase 3: Timeline Engine"]
+    P3 --> P4["Phase 4: Editing Features"]
+    P4 --> P5["Phase 5: Rendering & Export"]
+    P5 --> P6["Phase 6: Advanced Editing"]
+    P6 --> P7["Phase 7: AI Features"]
+    P7 --> P8["Phase 8: Production Release"]
+```
+
+---
+
+## Phase 1: Foundation (Current Phase)
+
+### Implementation Checklist
+- [x] Inspect workspace and verify Windows 10/11 x64 development toolchain (Node.js, npm, Rust/Cargo, MSVC BuildTools, Git).
+- [x] Author comprehensive architecture and governance documentation (`ARCHITECTURE.md`, `ROADMAP.md`, `DEVELOPMENT.md`, `SECURITY.md`, `LICENSES.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `README.md`).
+- [x] Configure multi-crate Rust workspace (`crates/callisto-core`, `crates/callisto-db`, `src-tauri`).
+- [x] Implement rational integer frame timing engine (`24`, `25`, `30`, `50`, `60`, `23.976`, `29.97` FPS).
+- [x] Implement `.cvsproj` v1 structured project format with atomic file saving, backup snapshots, crash recovery metadata, missing-media detection, and relinking.
+- [x] Implement SQLite persistence layer (`callisto-db`) with versioned migrations, WAL mode, recent projects index, export jobs table, cache metadata registry, and user preferences.
+- [x] Configure Tauri 2 desktop host with secure capabilities, window controls, structured logging, and strongly typed IPC commands.
+- [x] Build Callisto Video Studio dark professional UI shell in React + TypeScript + Tailwind CSS + Zustand:
+  - Top Menu Bar (`File`, `Edit`, `View`, `Tools`, `Window`, `Help`) & window controls
+  - Main NLE Toolbar (`Select`, `Split`, `Trim`, `Crop`, `Text`, `Shape`, `Hand`, `Zoom`, `Undo/Redo`, `Snap`)
+  - Left Media Library Panel (Category filtering: Video, Audio, Images; Search; Import; Missing-Media Relink badge)
+  - Center Preview Monitor Panel (Real-time HTML5 Canvas compositor preview, transport controls, frame stepping, SMPTE timecode display, playback quality selector `Full`/`Half`/`Quarter`, aspect ratio frame guides, fullscreen toggle)
+  - Right Inspector Panel (Transform, Crop, Speed, Effects stack, Color Grading controls, Audio properties, Text properties)
+  - Bottom Multi-Track Timeline Panel (Video, Audio, and Text tracks; track lock/mute/solo/visibility controls; playhead scrubbing; clip selection, non-destructive split, trim, and zoom; draggable panel splitters)
+  - Project Manager Modal (Create New Project with Resolution/FPS/Aspect presets, Open `.cvsproj`, Recent Projects list, Rename, Backup Snapshot)
+  - Settings & Diagnostics Modal (Autosave interval, cache limits, hardware capability status, keyboard shortcuts)
+- [x] Write and execute Rust unit/integration tests and Frontend Vitest + React Testing Library tests.
+
+---
+
+## Phase 2: Media Management (Next Phase)
+- Native FFmpeg stream probing (`ffprobe` / `libavformat`) for container duration, codec name, pixel format, color space, bit depth, and audio stream layout.
+- Background thumbnail strip extraction stored in `.callisto/cache/thumbnails/`.
+- High-resolution audio peak waveform generation (`.peaks` binary cache) for multi-zoom timeline rendering.
+- Automatic background proxy transcoding (low-bitrate quarter-resolution H.264 / ProRes proxies) with instant toggle between Original and Proxy playback.
+- Folder bins, color tags, and smart collections in SQLite.
+
+---
+
+## Phase 3: Timeline Engine Expansion
+- Magnetic multi-track snapping to clip edges, markers, and playhead.
+- Ripple delete, roll edit, slip edit, and slide edit tools.
+- Clip grouping, compound clips / nested sequence tabs, and track header resizing.
+- Deep command-pattern Undo/Redo history persisted per session with branching support.
+- Periodic background autosave daemon writing recovery checkpoints every N seconds.
+
+---
+
+## Phase 4: Editing Features, Color, Audio & Motion Graphics
+- Interactive on-monitor gizmos for Position, Scale, Rotation, Anchor Point, and Crop handles.
+- Keyframe curve editor (Linear, Bezier, Ease-In, Ease-Out, Hold) across all transform, effect, and audio parameters.
+- Shader-backed visual effects (Gaussian Blur, Sharpen, Exposure, Vignette, Glow, Film Grain, 3D/1D `.cube` LUT loader).
+- Dedicated Audio Mixer with per-track VU peak meters, 3-band parametric EQ, fade handles, and master bus limiter.
+- Rich Title & Lower-Third template engine with custom fonts, outlines, shadows, and keyframed text reveal animations.
+
+---
+
+## Phase 5: Rendering and Export Engine
+- Render graph compiler translating active sequence tracks into deterministic FFmpeg filtergraphs.
+- Background export worker queue with progress percentage, FPS throughput, estimated remaining time, pause/cancel support, and output container validation.
+- Hardware encoder integration (`h264_nvenc`, `hevc_nvenc`, `h264_qsv`, `h264_amf`) with automatic software fallback (`libx264`, `libx265`).
+
+---
+
+## Phase 6: Advanced Editing
+- Bezier/Shape masking with feathering and inversion.
+- GPU Chroma Key / Green Screen spill suppression.
+- Variable speed ramping with optical-flow frame blending integration.
+- Color wheels (Lift, Gamma, Gain, Offset), RGB curves, and real-time Waveform / Vectorscope / Histogram scopes.
+
+---
+
+## Phase 7: AI Features (Optional Modular Adapters)
+- Offline local Whisper speech-to-text adapter for automatic frame-aligned subtitle track generation.
+- Silence detection and automatic dead-air ripple removal.
+- Scene cut detection for imported flattened videos.
+- Local neural audio denoising and background segmentation adapters.
+
+---
+
+## Phase 8: Production Release
+- End-to-end Playwright regression suite and golden-frame rendering comparison tests.
+- Windows MSI / NSIS code-signed installer packaging via Tauri bundler.
+- Signed auto-update manifest verification.
+- Comprehensive user manual and plugin SDK documentation.

@@ -1,0 +1,18 @@
+# Build artifacts
+/target
+/dist
+/node_modules
+
+# Environment & OS
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*
+
+# Project temporary & local recovery files
+*.cvsproj.tmp
+.callisto/
+*.db
+*.db-shm
+*.db-wal

@@ -1,0 +1,30 @@
+use callisto_db::CallistoDatabase;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub struct AppState {
+    pub db: Arc<CallistoDatabase>,
+    pub app_data_dir: PathBuf,
+    pub default_projects_dir: PathBuf,
+}
+
+impl AppState {
+    pub fn initialize(base_dir: PathBuf) -> Result<Self, String> {
+        std::fs::create_dir_all(&base_dir)
+            .map_err(|e| format!("Failed to create app data directory: {}", e))?;
+
+        let projects_dir = base_dir.join("projects");
+        std::fs::create_dir_all(&projects_dir)
+            .map_err(|e| format!("Failed to create default projects directory: {}", e))?;
+
+        let db_path = base_dir.join("callisto_studio.db");
+        let db = CallistoDatabase::open(&db_path)
+            .map_err(|e| format!("Failed to initialize SQLite database: {}", e))?;
+
+        Ok(Self {
+            db: Arc::new(db),
+            app_data_dir: base_dir,
+            default_projects_dir: projects_dir,
+        })
+    }
+}

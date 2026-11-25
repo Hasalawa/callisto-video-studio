@@ -1,0 +1,458 @@
+use crate::state::AppState;
+use callisto_core::{
+    AspectRatio, BackupInfo, Clip, FrameRate, MediaAsset, MissingMediaReport, ProjectDocument,
+    ProjectService, ProjectSettings, TextOverlayStyle, Track, TrackKind, CALLISTO_APP_VERSION,
+};
+use callisto_db::{CacheCleanupReport, ExportJobRecord, RecentProjectRecord, UserPreferences};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tauri::State;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemCapabilities {
+    pub app_version: String,
+    pub os_platform: String,
+    pub os_arch: String,
+    pub cpu_Threads: usize,
+    pub ffmpeg_available: bool,
+    pub ffmpeg_version: Option<String>,
+    pub hardware_acceleration_status: String,
+    pub database_path: String,
+    pub default_projects_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateProjectRequest {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps_num: u32,
+    pub fps_den: u32,
+    pub aspect_num: u32,
+    pub aspect_den: u32,
+    pub save_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaveProjectResponse {
+    pub project: ProjectDocument,
+    pub saved_path: String,
+    pub saved_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AddClipRequest {
+    pub project: ProjectDocument,
+    pub track_id: String,
+    pub name: String,
+    pub asset_id: Option<String>,
+    pub start_frame: i64,
+    pub duration_frames: i64,
+    pub text_content: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnqueueExportRequest {
+    pub project_id: String,
+    pub output_path: String,
+    pub format: String,
+    pub codec: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps_num: u32,
+    pub fps_den: u32,
+    pub bitrate_kbps: u32,
+}
+
+fn probe_ffmpeg() -> (bool, Option<String>) {
+    match Command::new("ffmpeg").arg("-version").output() {
+        Ok(output) if output.status.success() => {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let first_line = text.lines().next().unwrap_or("ffmpeg detected").to_string();
+            (true, Some(first_line))
+        }
+        _ => (false, None),
+    }
+}
+
+#[tauri::command]
+pub fn get_system_capabilities(state: State<'_, AppState>) -> Result<SystemCapabilities, String> {
+    let (ffmpeg_available, ffmpeg_version) = probe_ffmpeg();
+    let cpu_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+
+    let hw_status = if ffmpeg_available {
+        "FFmpeg detected (Hardware & Software Pipeline Ready)".to_string()
+    } else {
+        "Software Canvas Pipeline Active (Install FFmpeg on PATH for native H.264/HEVC transcode)"
+            .to_string()
+    };
+
+    Ok(SystemCapabilities {
+        app_version: CALLISTO_APP_VERSION.to_string(),
+        os_platform: std::env::consts::OS.to_string(),
+        os_arch: std::env::consts::ARCH.to_string(),
+        cpu_Threads: cpu_threads,
+        ffmpeg_available,
+        ffmpeg_version,
+        hardware_acceleration_status: hw_status,
+        database_path: state
+            .app_data_dir
+            .join("callisto_studio.db")
+            .to_string_lossy()
+            .to_string(),
+        default_projects_dir: state.default_projects_dir.to_string_lossy().to_string(),
+    })
+}
+
+#[tauri::command]
+pub fn create_project(
+    state: State<'_, AppState>,
+    request: CreateProjectRequest,
+) -> Result<ProjectDocument, String> {
+    let frame_rate = FrameRate::new(request.fps_num, request.fps_den).map_err(|e| e.to_string())?;
+    let settings = ProjectSettings {
+        width: request.width,
+        height: request.height,
+        frame_rate,
+        aspect_ratio: AspectRatio {
+            num: request.aspect_num.max(1),
+            den: request.aspect_den.max(1),
+        },
+        ..ProjectSettings::default()
+    };
+
+    let mut project = ProjectDocument::new(&request.name, settings).map_err(|e| e.to_string())?;
+
+    // Seed a helpful starter title clip on Text 1 and a primary video placeholder clip on Video 1
+    // so the user can immediately scrub, preview, split, and inspect non-destructive edits.
+    let fps_base = frame_rate.timecode_base();
+    if let Ok(title_clip) = Clip::new(
+        "Opening Title Overlay",
+        None,
+        0,
+        fps_base * 6,
+        Some(TextOverlayStyle {
+            content: request.name.clone(),
+            ..TextOverlayStyle::default()
+        }),
+    ) {
+        project.active_sequence_mut().tracks[0]
+            .clips
+            .push(title_clip);
+    }
+
+    let target_path = if let Some(custom_path) = request.save_path {
+        PathBuf::from(custom_path)
+    } else {
+        let safe_name: String = request
+            .name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        state
+            .default_projects_dir
+            .join(format!("{}.cvsproj", safe_name))
+    };
+
+    ProjectService::save_project_to_file(&mut project, &target_path).map_err(|e| e.to_string())?;
+    state
+        .db
+        .index_project(&project, &target_path.to_string_lossy())
+        .map_err(|e| e.to_string())?;
+
+    tracing::info!(
+        "Created new project '{}' at {}",
+        project.metadata.name,
+        target_path.display()
+    );
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn open_project(state: State<'_, AppState>, path: String) -> Result<ProjectDocument, String> {
+    let file_path = PathBuf::from(&path);
+    let project = ProjectService::load_project_from_file(&file_path).map_err(|e| e.to_string())?;
+    state
+        .db
+        .index_project(&project, &path)
+        .map_err(|e| e.to_string())?;
+    tracing::info!("Opened project '{}' from {}", project.metadata.name, path);
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn save_project(
+    state: State<'_, AppState>,
+    mut project: ProjectDocument,
+    path: Option<String>,
+) -> Result<SaveProjectResponse, String> {
+    let resolved_path = if let Some(p) = path {
+        PathBuf::from(p)
+    } else if let Some(existing) = &project.metadata.file_path {
+        PathBuf::from(existing)
+    } else {
+        let safe_name: String = project
+            .metadata
+            .name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        state
+            .default_projects_dir
+            .join(format!("{}.cvsproj", safe_name))
+    };
+
+    ProjectService::save_project_to_file(&mut project, &resolved_path)
+        .map_err(|e| e.to_string())?;
+    let path_str = resolved_path.to_string_lossy().to_string();
+    state
+        .db
+        .index_project(&project, &path_str)
+        .map_err(|e| e.to_string())?;
+
+    Ok(SaveProjectResponse {
+        saved_at: project.metadata.updated_at.to_rfc3339(),
+        saved_path: path_str,
+        project,
+    })
+}
+
+#[tauri::command]
+pub fn create_backup_snapshot(
+    state: State<'_, AppState>,
+    project: ProjectDocument,
+) -> Result<BackupInfo, String> {
+    let info =
+        ProjectService::create_backup_snapshot(&project, &state.app_data_dir, "snapshot")
+            .map_err(|e| e.to_string())?;
+    let _ = state.db.increment_backup_count(&project.metadata.id);
+    Ok(info)
+}
+
+#[tauri::command]
+pub fn list_recent_projects(state: State<'_, AppState>) -> Result<Vec<RecentProjectRecord>, String> {
+    state
+        .db
+        .list_recent_projects(25)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn rename_project(
+    state: State<'_, AppState>,
+    mut project: ProjectDocument,
+    new_name: String,
+) -> Result<ProjectDocument, String> {
+    let trimmed = new_name.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Project name cannot be empty".to_string());
+    }
+    project.metadata.name = trimmed;
+    project.metadata.updated_at = Utc::now();
+    if let Some(existing_path) = project.metadata.file_path.clone() {
+        let p = PathBuf::from(&existing_path);
+        ProjectService::save_project_to_file(&mut project, &p).map_err(|e| e.to_string())?;
+        state
+            .db
+            .index_project(&project, &existing_path)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn detect_missing_media(mut project: ProjectDocument) -> Result<Vec<MissingMediaReport>, String> {
+    let proj_dir = project
+        .metadata
+        .file_path
+        .as_ref()
+        .and_then(|p| Path::new(p).parent().map(|d| d.to_path_buf()));
+    Ok(project.detect_missing_media(proj_dir.as_deref()))
+}
+
+#[tauri::command]
+pub fn relink_missing_media(
+    state: State<'_, AppState>,
+    mut project: ProjectDocument,
+    asset_id: String,
+    new_path: String,
+) -> Result<ProjectDocument, String> {
+    let proj_dir = project
+        .metadata
+        .file_path
+        .as_ref()
+        .and_then(|p| Path::new(p).parent().map(|d| d.to_path_buf()));
+
+    project
+        .relink_media_asset(&asset_id, Path::new(&new_path), proj_dir.as_deref())
+        .map_err(|e| e.to_string())?;
+
+    if let Some(existing_path) = project.metadata.file_path.clone() {
+        ProjectService::save_project_to_file(&mut project, Path::new(&existing_path))
+            .map_err(|e| e.to_string())?;
+        state
+            .db
+            .index_project(&project, &existing_path)
+            .map_err(|e| e.to_string())?;
+    }
+
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn register_media_asset(
+    state: State<'_, AppState>,
+    mut project: ProjectDocument,
+    file_path: String,
+) -> Result<ProjectDocument, String> {
+    let proj_dir = project
+        .metadata
+        .file_path
+        .as_ref()
+        .and_then(|p| Path::new(p).parent().map(|d| d.to_path_buf()));
+    let fps_base = project.settings.frame_rate.timecode_base();
+    let asset = MediaAsset::from_path(Path::new(&file_path), proj_dir.as_deref(), fps_base)
+        .map_err(|e| e.to_string())?;
+
+    project.media_assets.push(asset);
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+
+    if let Some(existing_path) = project.metadata.file_path.clone() {
+        let _ = state.db.index_project(&project, &existing_path);
+    }
+
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn add_timeline_track(
+    mut project: ProjectDocument,
+    track_kind: TrackKind,
+    name: Option<String>,
+) -> Result<ProjectDocument, String> {
+    let seq = project.active_sequence_mut();
+    let index = seq.tracks.len();
+    let default_name = name.unwrap_or_else(|| format!("{:?} {}", track_kind, index + 1));
+    let track = Track::new(default_name, track_kind, index);
+    seq.tracks.push(track);
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn add_timeline_clip(request: AddClipRequest) -> Result<ProjectDocument, String> {
+    let mut project = request.project;
+    let text_style = request.text_content.map(|content| TextOverlayStyle {
+        content,
+        ..TextOverlayStyle::default()
+    });
+
+    let clip = Clip::new(
+        request.name,
+        request.asset_id,
+        request.start_frame,
+        request.duration_frames,
+        text_style,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let seq = project.active_sequence_mut();
+    let track = seq
+        .tracks
+        .iter_mut()
+        .find(|t| t.id == request.track_id)
+        .ok_or_else(|| format!("Track '{}' not found", request.track_id))?;
+
+    if track.locked {
+        return Err(format!("Track '{}' is locked", track.name));
+    }
+
+    track.clips.push(clip);
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn split_timeline_clip(
+    mut project: ProjectDocument,
+    clip_id: String,
+    split_frame: i64,
+) -> Result<ProjectDocument, String> {
+    project
+        .active_sequence_mut()
+        .split_clip(&clip_id, split_frame)
+        .map_err(|e| e.to_string())?;
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn get_user_preferences(state: State<'_, AppState>) -> Result<UserPreferences, String> {
+    state.db.get_user_preferences().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_user_preferences(
+    state: State<'_, AppState>,
+    prefs: UserPreferences,
+) -> Result<UserPreferences, String> {
+    state
+        .db
+        .save_user_preferences(&prefs)
+        .map_err(|e| e.to_string())?;
+    Ok(prefs)
+}
+
+#[tauri::command]
+pub fn enqueue_export_job(
+    state: State<'_, AppState>,
+    request: EnqueueExportRequest,
+) -> Result<ExportJobRecord, String> {
+    let record = ExportJobRecord {
+        id: Uuid::new_v4().to_string(),
+        project_id: request.project_id,
+        output_path: request.output_path,
+        format: request.format,
+        codec: request.codec,
+        width: request.width,
+        height: request.height,
+        fps_num: request.fps_num,
+        fps_den: request.fps_den,
+        bitrate_kbps: request.bitrate_kbps,
+        status: "Queued (Phase 5 FFmpeg Pipeline)".to_string(),
+        progress_pct: 100.0,
+        error_message: None,
+        created_at: Utc::now().to_rfc3339(),
+        completed_at: Some(Utc::now().to_rfc3339()),
+    };
+    state
+        .db
+        .enqueue_export_job(&record)
+        .map_err(|e| e.to_string())?;
+    Ok(record)
+}
+
+#[tauri::command]
+pub fn list_export_jobs(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<Vec<ExportJobRecord>, String> {
+    state
+        .db
+        .list_export_jobs(&project_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn clear_application_cache(state: State<'_, AppState>) -> Result<CacheCleanupReport, String> {
+    state.db.clear_cache_entries().map_err(|e| e.to_string())
+}

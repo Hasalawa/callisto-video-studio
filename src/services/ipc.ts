@@ -1,0 +1,607 @@
+import { invoke } from '@tauri-apps/api/core';
+import {
+  BackupInfo,
+  Clip,
+  CreateProjectRequest,
+  ExportJobRecord,
+  MediaAsset,
+  MediaKind,
+  MissingMediaReport,
+  ProjectDocument,
+  RecentProjectRecord,
+  SaveProjectResponse,
+  SystemCapabilities,
+  TrackKind,
+  UserPreferences,
+} from '../types/callisto';
+
+function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+let fallbackRecents: RecentProjectRecord[] = [];
+let fallbackExports: ExportJobRecord[] = [];
+let fallbackPreferences: UserPreferences = {
+  theme: 'callisto-dark',
+  autosave_enabled: true,
+  autosave_interval_secs: 60,
+  default_resolution_width: 1920,
+  default_resolution_height: 1080,
+  default_fps_num: 30,
+  default_fps_den: 1,
+  max_cache_size_mb: 8192,
+  hardware_acceleration_preferred: true,
+  default_playback_quality: 'Full',
+  snap_enabled_by_default: true,
+};
+const fallbackDiskProjects = new Map<string, ProjectDocument>();
+
+function makeId(prefix = 'id'): string {
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+}
+
+export function createDefaultClip(
+  name: string,
+  startFrame: number,
+  durationFrames: number,
+  assetId: string | null = null,
+  textContent: string | null = null,
+  colorTag = '#3b82f6'
+): Clip {
+  return {
+    id: makeId('clip'),
+    asset_id: assetId,
+    name,
+    start_frame: startFrame,
+    duration_frames: durationFrames,
+    source_in_frame: 0,
+    source_out_frame: durationFrames,
+    speed: 1.0,
+    reverse: false,
+    transform: {
+      position_x: 0,
+      position_y: 0,
+      scale_x: 100,
+      scale_y: 100,
+      rotation_deg: 0,
+      anchor_x: 0.5,
+      anchor_y: 0.5,
+      opacity: 100,
+    },
+    crop: { top: 0, bottom: 0, left: 0, right: 0 },
+    color: {
+      exposure: 0,
+      contrast: 0,
+      highlights: 0,
+      shadows: 0,
+      whites: 0,
+      blacks: 0,
+      temperature: 0,
+      tint: 0,
+      saturation: 100,
+      hue: 0,
+      vignette: 0,
+      lut_path: null,
+    },
+    audio: {
+      volume_db: 0,
+      gain_db: 0,
+      pan: 0,
+      fade_in_frames: 0,
+      fade_out_frames: 0,
+      muted: false,
+      noise_reduction: false,
+    },
+    text_style: textContent
+      ? {
+          content: textContent,
+          font_family: 'Inter',
+          font_size: 56,
+          font_weight: 700,
+          color_hex: '#FFFFFF',
+          outline_color_hex: '#000000',
+          outline_width: 2,
+          background_color_hex: null,
+          alignment: 'center',
+        }
+      : null,
+    effects: [],
+    keyframes: [],
+    transition_in: null,
+    transition_out: null,
+    group_id: null,
+    color_tag: colorTag,
+  };
+}
+
+export function buildInitialProjectDocument(req: CreateProjectRequest): ProjectDocument {
+  const now = new Date().toISOString();
+  const seqId = makeId('seq');
+  const fpsBase = Math.max(1, Math.round(req.fps_num / req.fps_den));
+  const safeName = req.name.trim().replace(/[^a-zA-Z0-9_-]/g, '_') || 'Untitled_Project';
+  const filePath = req.save_path || `D:/CallistoProjects/${safeName}.cvsproj`;
+
+  const titleClip = createDefaultClip(
+    'Opening Title Overlay',
+    0,
+    fpsBase * 6,
+    null,
+    req.name.trim(),
+    '#8b5cf6'
+  );
+
+  const primaryClip = createDefaultClip(
+    'Main Sequence Hero Shot.mp4',
+    0,
+    fpsBase * 10,
+    null,
+    null,
+    '#3b82f6'
+  );
+
+  const audioClip = createDefaultClip(
+    'Ambient Soundtrack_48kHz.wav',
+    0,
+    fpsBase * 12,
+    null,
+    null,
+    '#10b981'
+  );
+
+  return {
+    schema_version: 1,
+    app_version: '0.1.0',
+    metadata: {
+      id: makeId('proj'),
+      name: req.name.trim(),
+      author: 'Callisto Studio User',
+      description: 'Callisto Video Studio Non-Destructive Project',
+      created_at: now,
+      updated_at: now,
+      file_path: filePath,
+      dirty: false,
+    },
+    settings: {
+      width: req.width,
+      height: req.height,
+      frame_rate: { num: req.fps_num, den: req.fps_den },
+      aspect_ratio: { num: req.aspect_num, den: req.aspect_den },
+      color_space: 'Rec.709',
+      audio_sample_rate: 48000,
+      audio_channels: 2,
+      autosave_interval_secs: 60,
+      proxy_enabled: false,
+    },
+    media_assets: [],
+    sequences: [
+      {
+        id: seqId,
+        name: 'Main Sequence',
+        width: req.width,
+        height: req.height,
+        frame_rate: { num: req.fps_num, den: req.fps_den },
+        tracks: [
+          {
+            id: makeId('trk-t1'),
+            name: 'Text 1',
+            kind: 'Text',
+            index: 0,
+            locked: false,
+            muted: false,
+            solo: false,
+            visible: true,
+            height_px: 52,
+            clips: [titleClip],
+          },
+          {
+            id: makeId('trk-v2'),
+            name: 'Video 2 (Overlay / PiP)',
+            kind: 'Video',
+            index: 1,
+            locked: false,
+            muted: false,
+            solo: false,
+            visible: true,
+            height_px: 64,
+            clips: [],
+          },
+          {
+            id: makeId('trk-v1'),
+            name: 'Video 1 (Primary)',
+            kind: 'Video',
+            index: 2,
+            locked: false,
+            muted: false,
+            solo: false,
+            visible: true,
+            height_px: 64,
+            clips: [primaryClip],
+          },
+          {
+            id: makeId('trk-a1'),
+            name: 'Audio 1 (Dialogue)',
+            kind: 'Audio',
+            index: 3,
+            locked: false,
+            muted: false,
+            solo: false,
+            visible: true,
+            height_px: 58,
+            clips: [audioClip],
+          },
+          {
+            id: makeId('trk-a2'),
+            name: 'Audio 2 (Music / SFX)',
+            kind: 'Audio',
+            index: 4,
+            locked: false,
+            muted: false,
+            solo: false,
+            visible: true,
+            height_px: 58,
+            clips: [],
+          },
+        ],
+      },
+    ],
+    active_sequence_id: seqId,
+  };
+}
+
+export const CallistoIPC = {
+  async getSystemCapabilities(): Promise<SystemCapabilities> {
+    if (isTauriRuntime()) {
+      return invoke<SystemCapabilities>('get_system_capabilities');
+    }
+    return {
+      app_version: '0.1.0',
+      os_platform: 'windows',
+      os_arch: 'x86_64',
+      cpu_Threads: 16,
+      ffmpeg_available: false,
+      ffmpeg_version: null,
+      hardware_acceleration_status: 'Canvas 2D / WebGPU Compositor Active',
+      database_path: 'AppData/Local/CallistoSoftwareSolution/CallistoVideoStudio/callisto_studio.db',
+      default_projects_dir: 'D:/CallistoProjects',
+    };
+  },
+
+  async createProject(request: CreateProjectRequest): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('create_project', { request });
+    }
+    const doc = buildInitialProjectDocument(request);
+    if (doc.metadata.file_path) {
+      fallbackDiskProjects.set(doc.metadata.file_path, structuredClone(doc));
+      fallbackRecents = [
+        {
+          id: doc.metadata.id,
+          name: doc.metadata.name,
+          file_path: doc.metadata.file_path,
+          width: doc.settings.width,
+          height: doc.settings.height,
+          fps_num: doc.settings.frame_rate.num,
+          fps_den: doc.settings.frame_rate.den,
+          duration_frames: 900,
+          last_opened_at: doc.metadata.updated_at,
+          exists_on_disk: true,
+          backup_count: 0,
+        },
+        ...fallbackRecents.filter((r) => r.id !== doc.metadata.id),
+      ];
+    }
+    return doc;
+  },
+
+  async openProject(path: string): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('open_project', { path });
+    }
+    const existing = fallbackDiskProjects.get(path);
+    if (existing) {
+      return structuredClone(existing);
+    }
+    throw new Error(`Project file not found: ${path}`);
+  },
+
+  async saveProject(project: ProjectDocument, path?: string): Promise<SaveProjectResponse> {
+    if (isTauriRuntime()) {
+      return invoke<SaveProjectResponse>('save_project', { project, path: path ?? null });
+    }
+    const now = new Date().toISOString();
+    const savedPath = path || project.metadata.file_path || `D:/CallistoProjects/${project.metadata.name}.cvsproj`;
+    const updated: ProjectDocument = {
+      ...project,
+      metadata: {
+        ...project.metadata,
+        file_path: savedPath,
+        updated_at: now,
+        dirty: false,
+      },
+    };
+    fallbackDiskProjects.set(savedPath, structuredClone(updated));
+    fallbackRecents = [
+      {
+        id: updated.metadata.id,
+        name: updated.metadata.name,
+        file_path: savedPath,
+        width: updated.settings.width,
+        height: updated.settings.height,
+        fps_num: updated.settings.frame_rate.num,
+        fps_den: updated.settings.frame_rate.den,
+        duration_frames: 900,
+        last_opened_at: now,
+        exists_on_disk: true,
+        backup_count: 0,
+      },
+      ...fallbackRecents.filter((r) => r.id !== updated.metadata.id),
+    ];
+    return {
+      project: updated,
+      saved_path: savedPath,
+      saved_at: now,
+    };
+  },
+
+  async createBackupSnapshot(project: ProjectDocument): Promise<BackupInfo> {
+    if (isTauriRuntime()) {
+      return invoke<BackupInfo>('create_backup_snapshot', { project });
+    }
+    const now = new Date().toISOString();
+    return {
+      snapshot_path: `D:/CallistoProjects/.callisto/backups/snapshot_${project.metadata.name}_${Date.now()}.cvsproj`,
+      created_at: now,
+      size_bytes: JSON.stringify(project).length,
+    };
+  },
+
+  async listRecentProjects(): Promise<RecentProjectRecord[]> {
+    if (isTauriRuntime()) {
+      return invoke<RecentProjectRecord[]>('list_recent_projects');
+    }
+    return fallbackRecents;
+  },
+
+  async renameProject(project: ProjectDocument, newName: string): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('rename_project', { project, newName });
+    }
+    return {
+      ...project,
+      metadata: {
+        ...project.metadata,
+        name: newName.trim(),
+        updated_at: new Date().toISOString(),
+      },
+    };
+  },
+
+  async detectMissingMedia(project: ProjectDocument): Promise<MissingMediaReport[]> {
+    if (isTauriRuntime()) {
+      return invoke<MissingMediaReport[]>('detect_missing_media', { project });
+    }
+    return project.media_assets
+      .filter((a) => a.is_missing)
+      .map((a) => ({
+        asset_id: a.id,
+        name: a.name,
+        last_known_path: a.absolute_path,
+        relative_path: a.relative_path,
+      }));
+  },
+
+  async relinkMissingMedia(
+    project: ProjectDocument,
+    assetId: string,
+    newPath: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('relink_missing_media', {
+        project,
+        assetId,
+        newPath,
+      });
+    }
+    const fileName = newPath.split(/[\\/]/).pop() || 'Relinked_Asset';
+    return {
+      ...project,
+      media_assets: project.media_assets.map((a) =>
+        a.id === assetId
+          ? {
+              ...a,
+              name: fileName,
+              absolute_path: newPath,
+              is_missing: false,
+            }
+          : a
+      ),
+    };
+  },
+
+  async registerMediaAsset(project: ProjectDocument, filePath: string): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('register_media_asset', { project, filePath });
+    }
+    const ext = (filePath.split('.').pop() || '').toLowerCase();
+    const videoExts = ['mp4', 'mov', 'mkv', 'webm', 'avi'];
+    const audioExts = ['mp3', 'wav', 'aac', 'flac', 'ogg'];
+    const imageExts = ['png', 'jpeg', 'jpg', 'webp', 'bmp'];
+
+    let kind: MediaKind = 'Video';
+    if (videoExts.includes(ext)) kind = 'Video';
+    else if (audioExts.includes(ext)) kind = 'Audio';
+    else if (imageExts.includes(ext)) kind = 'Image';
+    else throw new Error(`Unsupported media file extension: .${ext}`);
+
+    const fpsBase = Math.max(
+      1,
+      Math.round(project.settings.frame_rate.num / project.settings.frame_rate.den)
+    );
+    const name = filePath.split(/[\\/]/).pop() || 'Imported_Media';
+    const newAsset: MediaAsset = {
+      id: makeId('asset'),
+      name,
+      absolute_path: filePath,
+      relative_path: name,
+      media_kind: kind,
+      extension: ext,
+      duration_frames: kind === 'Image' ? fpsBase * 5 : fpsBase * 10,
+      width: kind === 'Audio' ? null : 1920,
+      height: kind === 'Audio' ? null : 1080,
+      audio_channels: kind === 'Image' ? null : 2,
+      sample_rate: kind === 'Image' ? null : 48000,
+      file_size_bytes: 24_500_000,
+      fingerprint: makeId('sha256'),
+      is_missing: false,
+      proxy_path: null,
+      thumbnail_path: null,
+      folder: kind === 'Image' ? 'Images' : kind,
+      imported_at: new Date().toISOString(),
+    };
+
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      media_assets: [...project.media_assets, newAsset],
+    };
+  },
+
+  async addTimelineTrack(
+    project: ProjectDocument,
+    trackKind: TrackKind,
+    name?: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('add_timeline_track', {
+        project,
+        trackKind,
+        name: name ?? null,
+      });
+    }
+    const seq = project.sequences[0];
+    const index = seq.tracks.length;
+    const newTrack = {
+      id: makeId('trk'),
+      name: name || `${trackKind} ${index + 1}`,
+      kind: trackKind,
+      index,
+      locked: false,
+      muted: false,
+      solo: false,
+      visible: true,
+      height_px: 60,
+      clips: [],
+    };
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true },
+      sequences: project.sequences.map((s, idx) =>
+        idx === 0 ? { ...s, tracks: [...s.tracks, newTrack] } : s
+      ),
+    };
+  },
+
+  async splitTimelineClip(
+    project: ProjectDocument,
+    clipId: string,
+    splitFrame: number
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('split_timeline_clip', {
+        project,
+        clipId,
+        splitFrame,
+      });
+    }
+    const nextSequences = project.sequences.map((seq) => ({
+      ...seq,
+      tracks: seq.tracks.map((track) => {
+        const idx = track.clips.findIndex((c) => c.id === clipId);
+        if (idx === -1) return track;
+        if (track.locked) throw new Error(`Track '${track.name}' is locked`);
+        const clip = track.clips[idx];
+        if (splitFrame <= clip.start_frame || splitFrame >= clip.start_frame + clip.duration_frames) {
+          throw new Error(
+            `Playhead (${splitFrame}) must be strictly inside clip [${clip.start_frame}..${
+              clip.start_frame + clip.duration_frames
+            }]`
+          );
+        }
+        const leftDur = splitFrame - clip.start_frame;
+        const rightDur = clip.duration_frames - leftDur;
+        const leftClip: Clip = {
+          ...clip,
+          duration_frames: leftDur,
+          source_out_frame: clip.source_in_frame + leftDur,
+        };
+        const rightClip: Clip = {
+          ...clip,
+          id: makeId('clip'),
+          name: `${clip.name} (Part 2)`,
+          start_frame: splitFrame,
+          duration_frames: rightDur,
+          source_in_frame: clip.source_in_frame + leftDur,
+          source_out_frame: clip.source_in_frame + leftDur + rightDur,
+        };
+        const nextClips = [...track.clips];
+        nextClips.splice(idx, 1, leftClip, rightClip);
+        return { ...track, clips: nextClips };
+      }),
+    }));
+
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: nextSequences,
+    };
+  },
+
+  async getUserPreferences(): Promise<UserPreferences> {
+    if (isTauriRuntime()) {
+      return invoke<UserPreferences>('get_user_preferences');
+    }
+    return fallbackPreferences;
+  },
+
+  async saveUserPreferences(prefs: UserPreferences): Promise<UserPreferences> {
+    if (isTauriRuntime()) {
+      return invoke<UserPreferences>('save_user_preferences', { prefs });
+    }
+    fallbackPreferences = prefs;
+    return prefs;
+  },
+
+  async enqueueExportJob(request: {
+    project_id: string;
+    output_path: string;
+    format: string;
+    codec: string;
+    width: number;
+    height: number;
+    fps_num: number;
+    fps_den: number;
+    bitrate_kbps: number;
+  }): Promise<ExportJobRecord> {
+    if (isTauriRuntime()) {
+      return invoke<ExportJobRecord>('enqueue_export_job', { request });
+    }
+    const job: ExportJobRecord = {
+      id: makeId('exp'),
+      ...request,
+      status: 'Queued (Ready for FFmpeg Render Pipeline)',
+      progress_pct: 100,
+      error_message: null,
+      created_at: new Date().toISOString(),
+      completed_at: new Date().toISOString(),
+    };
+    fallbackExports = [job, ...fallbackExports];
+    return job;
+  },
+
+  async listExportJobs(projectId: string): Promise<ExportJobRecord[]> {
+    if (isTauriRuntime()) {
+      return invoke<ExportJobRecord[]>('list_export_jobs', { projectId });
+    }
+    return fallbackExports.filter((j) => j.project_id === projectId);
+  },
+};
