@@ -15,9 +15,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Install frontend dependencies
-        run: npm ci
+        run: npm ci --no-audit --no-fund
       - name: Run Frontend Tests
         run: npm test
       - name: Build Frontend Bundle
