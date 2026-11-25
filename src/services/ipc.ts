@@ -12,6 +12,7 @@ import {
   SaveProjectResponse,
   SystemCapabilities,
   TrackKind,
+  UpdateProjectSettingsRequest,
   UserPreferences,
 } from '../types/callisto';
 
@@ -21,6 +22,8 @@ function isTauriRuntime(): boolean {
 
 let fallbackRecents: RecentProjectRecord[] = [];
 let fallbackExports: ExportJobRecord[] = [];
+let fallbackSnapshots: BackupInfo[] = [];
+let fallbackRecoveryProject: ProjectDocument | null = null;
 let fallbackPreferences: UserPreferences = {
   theme: 'callisto-dark',
   autosave_enabled: true,
@@ -348,11 +351,81 @@ export const CallistoIPC = {
       return invoke<BackupInfo>('create_backup_snapshot', { project });
     }
     const now = new Date().toISOString();
-    return {
+    const snap: BackupInfo = {
       snapshot_path: `D:/CallistoProjects/.callisto/backups/snapshot_${project.metadata.name}_${Date.now()}.cvsproj`,
+      project_name: project.metadata.name,
       created_at: now,
       size_bytes: JSON.stringify(project).length,
     };
+    fallbackSnapshots = [snap, ...fallbackSnapshots];
+    fallbackDiskProjects.set(snap.snapshot_path, structuredClone(project));
+    return snap;
+  },
+
+  async listBackupSnapshots(): Promise<BackupInfo[]> {
+    if (isTauriRuntime()) {
+      return invoke<BackupInfo[]>('list_backup_snapshots');
+    }
+    return fallbackSnapshots;
+  },
+
+  async updateProjectSettings(request: UpdateProjectSettingsRequest): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('update_project_settings', { request });
+    }
+    const updated: ProjectDocument = {
+      ...request.project,
+      metadata: {
+        ...request.project.metadata,
+        updated_at: new Date().toISOString(),
+        dirty: false,
+      },
+      settings: {
+        ...request.project.settings,
+        width: request.width,
+        height: request.height,
+        frame_rate: { num: request.fps_num, den: request.fps_den },
+        aspect_ratio: { num: request.aspect_num, den: request.aspect_den },
+        autosave_interval_secs: request.autosave_interval_secs,
+      },
+      sequences: request.project.sequences.map((seq) => ({
+        ...seq,
+        width: request.width,
+        height: request.height,
+        frame_rate: { num: request.fps_num, den: request.fps_den },
+      })),
+    };
+    if (updated.metadata.file_path) {
+      fallbackDiskProjects.set(updated.metadata.file_path, structuredClone(updated));
+    }
+    return updated;
+  },
+
+  async autosaveRecoveryCheckpoint(project: ProjectDocument): Promise<BackupInfo> {
+    if (isTauriRuntime()) {
+      return invoke<BackupInfo>('autosave_recovery_checkpoint', { project });
+    }
+    fallbackRecoveryProject = structuredClone(project);
+    return {
+      snapshot_path: 'D:/CallistoProjects/.callisto/recovery/autosave_recovery.cvsproj',
+      project_name: project.metadata.name,
+      created_at: new Date().toISOString(),
+      size_bytes: JSON.stringify(project).length,
+    };
+  },
+
+  async checkCrashRecovery(): Promise<ProjectDocument | null> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument | null>('check_crash_recovery');
+    }
+    return fallbackRecoveryProject;
+  },
+
+  async dismissCrashRecovery(): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>('dismiss_crash_recovery');
+    }
+    fallbackRecoveryProject = null;
   },
 
   async listRecentProjects(): Promise<RecentProjectRecord[]> {

@@ -33,11 +33,16 @@ const FPS_PRESETS = [
 export const ProjectManagerModal: React.FC = () => {
   const project = useProjectStore((s) => s.project);
   const recentProjects = useProjectStore((s) => s.recentProjects);
+  const backupSnapshots = useProjectStore((s) => s.backupSnapshots);
+  const recoverableProject = useProjectStore((s) => s.recoverableProject);
   const createNewProject = useProjectStore((s) => s.createNewProject);
   const openProjectFromFile = useProjectStore((s) => s.openProjectFromFile);
   const saveCurrentProject = useProjectStore((s) => s.saveCurrentProject);
   const createSnapshot = useProjectStore((s) => s.createSnapshot);
   const renameActiveProject = useProjectStore((s) => s.renameActiveProject);
+  const updateActiveProjectSettings = useProjectStore((s) => s.updateActiveProjectSettings);
+  const restoreRecoveredProject = useProjectStore((s) => s.restoreRecoveredProject);
+  const dismissRecoveredProject = useProjectStore((s) => s.dismissRecoveredProject);
 
   const projectModalOpen = useWorkspaceStore((s) => s.projectModalOpen);
   const setProjectModalOpen = useWorkspaceStore((s) => s.setProjectModalOpen);
@@ -49,6 +54,8 @@ export const ProjectManagerModal: React.FC = () => {
   const [openFilePath, setOpenFilePath] = useState('');
   const [saveAsPath, setSaveAsPath] = useState(project.metadata.file_path || '');
   const [renameInput, setRenameInput] = useState(project.metadata.name);
+  const [activeResIndex, setActiveResIndex] = useState(0);
+  const [activeFpsIndex, setActiveFpsIndex] = useState(4);
 
   if (!projectModalOpen) return null;
 
@@ -104,7 +111,41 @@ export const ProjectManagerModal: React.FC = () => {
         </div>
 
         {/* Body Grid */}
-        <div className="p-5 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="p-5 overflow-y-auto space-y-5">
+          {/* Crash Recovery Alert Banner */}
+          {recoverableProject && (
+            <div className="p-3.5 rounded-md bg-amber-500/15 border border-amber-500/50 flex items-center justify-between">
+              <div>
+                <p className="font-bold text-amber-300">
+                  Crash Recovery Checkpoint Detected: '{recoverableProject.metadata.name}'
+                </p>
+                <p className="text-[11px] text-amber-200/80">
+                  An unsaved autosave journal from a previous session is available to restore.
+                </p>
+              </div>
+              <div className="flex items-center space-x-2">
+                <button
+                  type="button"
+                  onClick={() => dismissRecoveredProject()}
+                  className="px-3 py-1 rounded bg-callisto-elevated text-callisto-muted hover:text-white"
+                >
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    restoreRecoveredProject();
+                    setProjectModalOpen(false);
+                  }}
+                  className="px-3 py-1 rounded bg-amber-400 text-black font-semibold"
+                >
+                  Restore Unsaved Project
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Left Column: Create New Project */}
           <div className="space-y-4">
             <div className="flex items-center space-x-2 text-callisto-accent font-semibold">
@@ -229,6 +270,58 @@ export const ProjectManagerModal: React.FC = () => {
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>Create Timestamped Recovery Snapshot</span>
               </button>
+
+              {/* Live Active Project Resolution / FPS / Aspect Ratio Reconfiguration */}
+              <div className="pt-2 border-t border-callisto-border space-y-2">
+                <span className="text-[11px] font-semibold text-callisto-muted">
+                  Modify Active Project Resolution & Frame Rate
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    aria-label="Modify Active Project Resolution"
+                    value={activeResIndex}
+                    onChange={(e) => setActiveResIndex(Number(e.target.value))}
+                    className="bg-callisto-bg border border-callisto-border rounded px-2 py-1 text-white text-[11px]"
+                  >
+                    {RESOLUTION_PRESETS.map((p, idx) => (
+                      <option key={p.label} value={idx}>
+                        {p.width}×{p.height} ({p.aspectNum}:{p.aspectDen})
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Modify Active Project FPS"
+                    value={activeFpsIndex}
+                    onChange={(e) => setActiveFpsIndex(Number(e.target.value))}
+                    className="bg-callisto-bg border border-callisto-border rounded px-2 py-1 text-white text-[11px]"
+                  >
+                    {FPS_PRESETS.map((p, idx) => (
+                      <option key={p.label} value={idx}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = RESOLUTION_PRESETS[activeResIndex];
+                    const fps = FPS_PRESETS[activeFpsIndex];
+                    updateActiveProjectSettings({
+                      width: res.width,
+                      height: res.height,
+                      fps_num: fps.num,
+                      fps_den: fps.den,
+                      aspect_num: res.aspectNum,
+                      aspect_den: res.aspectDen,
+                      autosave_interval_secs: project.settings.autosave_interval_secs,
+                    });
+                  }}
+                  className="w-full py-1.5 rounded bg-callisto-accent/20 hover:bg-callisto-accent text-callisto-accent hover:text-white font-semibold transition-colors"
+                >
+                  Apply Active Project Settings
+                </button>
+              </div>
             </div>
           </div>
 
@@ -304,6 +397,42 @@ export const ProjectManagerModal: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {/* Backup Snapshots Recovery List */}
+            {backupSnapshots.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-callisto-border">
+                <span className="flex items-center gap-1.5 font-semibold text-violet-300">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Recovery Backup Snapshots ({backupSnapshots.length})
+                </span>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                  {backupSnapshots.map((snap) => (
+                    <div
+                      key={snap.snapshot_path}
+                      className="p-2 rounded bg-callisto-surface border border-callisto-border flex items-center justify-between"
+                    >
+                      <div className="min-w-0 pr-2">
+                        <p className="font-medium text-white truncate">{snap.project_name}</p>
+                        <p className="text-[10px] font-mono text-callisto-muted truncate">
+                          {snap.snapshot_path}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await openProjectFromFile(snap.snapshot_path);
+                          setProjectModalOpen(false);
+                        }}
+                        className="px-2.5 py-1 rounded bg-violet-500/20 hover:bg-violet-500 text-violet-300 hover:text-white font-medium shrink-0"
+                      >
+                        Restore
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
           </div>
         </div>
       </div>

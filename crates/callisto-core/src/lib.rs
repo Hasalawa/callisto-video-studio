@@ -78,6 +78,46 @@ mod tests {
             ProjectService::create_backup_snapshot(&loaded, dir.path(), "autosave").expect("backup");
         assert!(std::path::Path::new(&backup.snapshot_path).exists());
         assert!(backup.size_bytes > 100);
+
+        let snapshots = ProjectService::list_backup_snapshots(dir.path()).expect("list snapshots");
+        assert_eq!(snapshots.len(), 1);
+    }
+
+    #[test]
+    fn test_crash_recovery_journal_and_settings_update() {
+        let dir = tempdir().expect("tempdir");
+        let mut project =
+            ProjectDocument::new("Live Event Edit", ProjectSettings::default()).unwrap();
+
+        // Update project settings to 1440p @ 50 FPS
+        let mut new_settings = project.settings.clone();
+        new_settings.width = 2560;
+        new_settings.height = 1440;
+        new_settings.frame_rate = FrameRate::FPS_50;
+        project
+            .update_project_settings(new_settings)
+            .expect("update settings");
+        assert_eq!(project.active_sequence().width, 2560);
+        assert_eq!(project.active_sequence().frame_rate, FrameRate::FPS_50);
+
+        // Write crash recovery journal
+        let journal =
+            ProjectService::write_recovery_journal(&project, dir.path()).expect("write journal");
+        assert!(std::path::Path::new(&journal.snapshot_path).exists());
+
+        // Check recovery journal detects unsaved project
+        let recovered = ProjectService::check_recovery_journal(dir.path())
+            .expect("check journal")
+            .expect("should recover project");
+        assert_eq!(recovered.metadata.name, "Live Event Edit");
+        assert_eq!(recovered.settings.width, 2560);
+        assert!(recovered.metadata.dirty);
+
+        // Clear recovery journal
+        ProjectService::clear_recovery_journal(dir.path()).expect("clear journal");
+        assert!(ProjectService::check_recovery_journal(dir.path())
+            .unwrap()
+            .is_none());
     }
 
     #[test]

@@ -24,8 +24,12 @@ describe('Callisto Video Studio — Phase 1 Foundation Verification Suite', () =
     expect(framesToTimecode(65, { num: 30000, den: 1001 })).toBe('00:00:02:05');
   });
 
-  it('renders the complete Callisto NLE shell: Top Menu, Toolbar, Media Library, Preview Monitor, Inspector, and Multi-Track Timeline', () => {
+  it('renders the complete Callisto NLE shell: Top Menu, Toolbar, Media Library, Preview Monitor, Inspector, and Multi-Track Timeline', async () => {
     render(<App />);
+
+    await waitFor(() => {
+      expect(useProjectStore.getState().systemCapabilities).not.toBeNull();
+    });
 
     expect(screen.getByText('CALLISTO VIDEO STUDIO')).toBeInTheDocument();
     expect(screen.getByText('Media Library')).toBeInTheDocument();
@@ -36,8 +40,12 @@ describe('Callisto Video Studio — Phase 1 Foundation Verification Suite', () =
     expect(screen.getByText('Audio 1 (Dialogue)')).toBeInTheDocument();
   });
 
-  it('steps frames accurately and updates SMPTE timecode display', () => {
+  it('steps frames accurately and updates SMPTE timecode display', async () => {
     render(<App />);
+
+    await waitFor(() => {
+      expect(useProjectStore.getState().systemCapabilities).not.toBeNull();
+    });
 
     const nextFrameBtn = screen.getByLabelText('Next Frame');
     fireEvent.click(nextFrameBtn);
@@ -122,5 +130,29 @@ describe('Callisto Video Studio — Phase 1 Foundation Verification Suite', () =
     // Redo reapplies split
     useProjectStore.getState().redo();
     expect(useProjectStore.getState().project.sequences[0].tracks[2].clips.length).toBe(2);
+  });
+
+  it('updates active project resolution and frame rate settings and creates backup snapshots', async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(useProjectStore.getState().systemCapabilities).not.toBeNull();
+    });
+
+    await useProjectStore.getState().updateActiveProjectSettings({
+      width: 3840,
+      height: 2160,
+      fps_num: 60,
+      fps_den: 1,
+      aspect_num: 16,
+      aspect_den: 9,
+      autosave_interval_secs: 45,
+    });
+
+    expect(useProjectStore.getState().project.settings.width).toBe(3840);
+    expect(useProjectStore.getState().project.settings.frame_rate.num).toBe(60);
+
+    await useProjectStore.getState().createSnapshot();
+    expect(useProjectStore.getState().backupSnapshots.length).toBeGreaterThanOrEqual(1);
   });
 });

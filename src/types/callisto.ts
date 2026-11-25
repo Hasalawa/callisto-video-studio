@@ -255,8 +255,20 @@ export interface SaveProjectResponse {
 
 export interface BackupInfo {
   snapshot_path: string;
+  project_name: string;
   created_at: string;
   size_bytes: number;
+}
+
+export interface UpdateProjectSettingsRequest {
+  project: ProjectDocument;
+  width: number;
+  height: number;
+  fps_num: number;
+  fps_den: number;
+  aspect_num: number;
+  aspect_den: number;
+  autosave_interval_secs: number;
 }
 
 export interface ExportJobRecord {

@@ -215,12 +215,85 @@ pub fn save_project(
         .db
         .index_project(&project, &path_str)
         .map_err(|e| e.to_string())?;
+    let _ = ProjectService::clear_recovery_journal(&state.app_data_dir);
 
     Ok(SaveProjectResponse {
         saved_at: project.metadata.updated_at.to_rfc3339(),
         saved_path: path_str,
         project,
     })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateProjectSettingsRequest {
+    pub project: ProjectDocument,
+    pub width: u32,
+    pub height: u32,
+    pub fps_num: u32,
+    pub fps_den: u32,
+    pub aspect_num: u32,
+    pub aspect_den: u32,
+    pub autosave_interval_secs: u32,
+}
+
+#[tauri::command]
+pub fn update_project_settings(
+    state: State<'_, AppState>,
+    request: UpdateProjectSettingsRequest,
+) -> Result<ProjectDocument, String> {
+    let mut project = request.project;
+    let frame_rate = FrameRate::new(request.fps_num, request.fps_den).map_err(|e| e.to_string())?;
+    let new_settings = ProjectSettings {
+        width: request.width,
+        height: request.height,
+        frame_rate,
+        aspect_ratio: AspectRatio {
+            num: request.aspect_num.max(1),
+            den: request.aspect_den.max(1),
+        },
+        autosave_interval_secs: request.autosave_interval_secs.max(15),
+        ..project.settings.clone()
+    };
+
+    project
+        .update_project_settings(new_settings)
+        .map_err(|e| e.to_string())?;
+
+    if let Some(existing_path) = project.metadata.file_path.clone() {
+        ProjectService::save_project_to_file(&mut project, Path::new(&existing_path))
+            .map_err(|e| e.to_string())?;
+        state
+            .db
+            .index_project(&project, &existing_path)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn autosave_recovery_checkpoint(
+    state: State<'_, AppState>,
+    project: ProjectDocument,
+) -> Result<BackupInfo, String> {
+    ProjectService::write_recovery_journal(&project, &state.app_data_dir)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn check_crash_recovery(
+    state: State<'_, AppState>,
+) -> Result<Option<ProjectDocument>, String> {
+    ProjectService::check_recovery_journal(&state.app_data_dir).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn dismiss_crash_recovery(state: State<'_, AppState>) -> Result<(), String> {
+    ProjectService::clear_recovery_journal(&state.app_data_dir).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_backup_snapshots(state: State<'_, AppState>) -> Result<Vec<BackupInfo>, String> {
+    ProjectService::list_backup_snapshots(&state.app_data_dir).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

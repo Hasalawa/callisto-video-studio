@@ -5,6 +5,7 @@ import {
   createDefaultClip,
 } from '../services/ipc';
 import {
+  BackupInfo,
   Clip,
   CreateProjectRequest,
   EffectInstance,
@@ -23,6 +24,8 @@ interface ProjectState {
   undoStack: ProjectDocument[];
   redoStack: ProjectDocument[];
   recentProjects: RecentProjectRecord[];
+  backupSnapshots: BackupInfo[];
+  recoverableProject: ProjectDocument | null;
   systemCapabilities: SystemCapabilities | null;
   preferences: UserPreferences | null;
   lastAutosaveTime: string | null;
@@ -32,6 +35,18 @@ interface ProjectState {
   createNewProject: (req: CreateProjectRequest) => Promise<void>;
   openProjectFromFile: (path: string) => Promise<void>;
   saveCurrentProject: (customPath?: string) => Promise<void>;
+  updateActiveProjectSettings: (settings: {
+    width: number;
+    height: number;
+    fps_num: number;
+    fps_den: number;
+    aspect_num: number;
+    aspect_den: number;
+    autosave_interval_secs: number;
+  }) => Promise<void>;
+  runAutosaveCheckpoint: () => Promise<void>;
+  restoreRecoveredProject: () => void;
+  dismissRecoveredProject: () => Promise<void>;
   createSnapshot: () => Promise<void>;
   renameActiveProject: (newName: string) => Promise<void>;
   importMediaFile: (filePath: string) => Promise<void>;
@@ -83,6 +98,8 @@ export const useProjectStore = create<ProjectState>((set, get) => {
     undoStack: [],
     redoStack: [],
     recentProjects: [],
+    backupSnapshots: [],
+    recoverableProject: null,
     systemCapabilities: null,
     preferences: null,
     lastAutosaveTime: null,
@@ -90,15 +107,19 @@ export const useProjectStore = create<ProjectState>((set, get) => {
 
     initializeApp: async () => {
       try {
-        const [caps, prefs, recents] = await Promise.all([
+        const [caps, prefs, recents, snapshots, recovered] = await Promise.all([
           CallistoIPC.getSystemCapabilities(),
           CallistoIPC.getUserPreferences(),
           CallistoIPC.listRecentProjects(),
+          CallistoIPC.listBackupSnapshots(),
+          CallistoIPC.checkCrashRecovery(),
         ]);
         set({
           systemCapabilities: caps,
           preferences: prefs,
           recentProjects: recents,
+          backupSnapshots: snapshots,
+          recoverableProject: recovered,
         });
       } catch (err) {
         useNotificationStore
@@ -183,9 +204,13 @@ export const useProjectStore = create<ProjectState>((set, get) => {
     createSnapshot: async () => {
       try {
         const info = await CallistoIPC.createBackupSnapshot(get().project);
-        const recents = await CallistoIPC.listRecentProjects();
+        const [recents, snapshots] = await Promise.all([
+          CallistoIPC.listRecentProjects(),
+          CallistoIPC.listBackupSnapshots(),
+        ]);
         set({
           recentProjects: recents,
+          backupSnapshots: snapshots,
           lastAutosaveTime: new Date().toLocaleTimeString(),
         });
         useNotificationStore
@@ -200,6 +225,61 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           .getState()
           .pushNotification('error', 'Snapshot Error', String(err));
       }
+    },
+
+    updateActiveProjectSettings: async (settings) => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.updateProjectSettings({
+          project: get().project,
+          ...settings,
+        });
+        const recents = await CallistoIPC.listRecentProjects();
+        set({ project: updated, recentProjects: recents });
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'success',
+            'Project Settings Updated',
+            `Updated sequence to ${updated.settings.width}×${updated.settings.height} @ ${updated.settings.frame_rate.num}/${updated.settings.frame_rate.den} FPS`
+          );
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Settings Update Failed', String(err));
+      }
+    },
+
+    runAutosaveCheckpoint: async () => {
+      try {
+        await CallistoIPC.autosaveRecoveryCheckpoint(get().project);
+        set({ lastAutosaveTime: new Date().toLocaleTimeString() });
+      } catch {
+        // Silent background recovery checkpoint failure
+      }
+    },
+
+    restoreRecoveredProject: () => {
+      const recovered = get().recoverableProject;
+      if (!recovered) return;
+      set({
+        project: recovered,
+        recoverableProject: null,
+        selectedClipId: recovered.sequences[0]?.tracks.flatMap((t) => t.clips)[0]?.id ?? null,
+      });
+      CallistoIPC.dismissCrashRecovery().catch(() => {});
+      useNotificationStore
+        .getState()
+        .pushNotification(
+          'success',
+          'Crash Recovery Restored',
+          `Restored unsaved session for '${recovered.metadata.name}'`
+        );
+    },
+
+    dismissRecoveredProject: async () => {
+      await CallistoIPC.dismissCrashRecovery();
+      set({ recoverableProject: null });
     },
 
     renameActiveProject: async (newName) => {

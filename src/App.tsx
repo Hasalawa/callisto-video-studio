@@ -54,6 +54,7 @@ export const App: React.FC = () => {
     const timer = window.setInterval(() => {
       const state = useProjectStore.getState();
       if (state.project.metadata.dirty) {
+        state.runAutosaveCheckpoint();
         state.saveCurrentProject();
       }
     }, Math.max(15, intervalSecs) * 1000);

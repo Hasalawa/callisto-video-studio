@@ -213,4 +213,30 @@ impl ProjectDocument {
         self.metadata.dirty = true;
         Ok(())
     }
+
+    /// Updates active project resolution, rational frame rate, aspect ratio, and autosave settings,
+    /// propagating resolution and frame rate to the active sequence non-destructively.
+    pub fn update_project_settings(&mut self, new_settings: ProjectSettings) -> CallistoResult<()> {
+        if new_settings.width == 0 || new_settings.height == 0 {
+            return Err(CallistoError::ValidationError(
+                "Project resolution width and height must be positive".to_string(),
+            ));
+        }
+        FrameRate::new(new_settings.frame_rate.num, new_settings.frame_rate.den)?;
+        if new_settings.aspect_ratio.num == 0 || new_settings.aspect_ratio.den == 0 {
+            return Err(CallistoError::ValidationError(
+                "Project aspect ratio numerator and denominator must be positive".to_string(),
+            ));
+        }
+
+        self.settings = new_settings.clone();
+        for seq in &mut self.sequences {
+            seq.width = new_settings.width;
+            seq.height = new_settings.height;
+            seq.frame_rate = new_settings.frame_rate;
+        }
+        self.metadata.updated_at = Utc::now();
+        self.metadata.dirty = true;
+        Ok(())
+    }
 }
