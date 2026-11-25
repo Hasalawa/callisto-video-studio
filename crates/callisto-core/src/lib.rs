@@ -21,8 +21,9 @@ pub use project::{
 pub use service::{BackupInfo, ProjectService};
 pub use time::FrameRate;
 pub use timeline::{
-    AudioProperties, Clip, ColorGrading, CropRect, EffectInstance, KeyframePoint, Sequence,
-    SnapResult, TextOverlayStyle, TimelineMarker, Track, TrackKind, Transform2D, TransitionSpec,
+    AudioProperties, Clip, ColorGrading, CropRect, EffectInstance, EvaluatedClipState,
+    KeyframePoint, Sequence, SnapResult, TextOverlayStyle, TimelineMarker, Track, TrackKind,
+    Transform2D, TransitionSpec,
 };
 
 #[cfg(test)]
@@ -318,6 +319,73 @@ mod tests {
         assert_eq!(seq.tracks[2].clips.len(), 1);
         assert_eq!(seq.tracks[1].clips.len(), 1);
         assert_eq!(seq.tracks[1].clips[0].start_frame, 30);
+    }
+
+    #[test]
+    fn test_phase4_keyframes_transitions_color_audio_text_and_frame_evaluation() {
+        let mut clip = Clip::new(
+            "Hero Scene",
+            None,
+            0,
+            100,
+            Some(TextOverlayStyle {
+                content: "CALLISTO 4K".to_string(),
+                template_kind: "LowerThird".to_string(),
+                animation_preset: "Typewriter".to_string(),
+                ..TextOverlayStyle::default()
+            }),
+        )
+        .unwrap();
+
+        // 1. Keyframe animation on scale_x (100% at frame 0 -> 200% at frame 100, Linear)
+        clip.upsert_keyframe("transform.scale_x", 0, 100.0, "Linear");
+        clip.upsert_keyframe("transform.scale_x", 100, 200.0, "Linear");
+
+        // 2. Keyframe animation on exposure (0.0 EV at frame 0 -> 2.0 EV at frame 50, Bezier)
+        clip.upsert_keyframe("color.exposure", 0, 0.0, "Bezier");
+        clip.upsert_keyframe("color.exposure", 50, 2.0, "Bezier");
+
+        // 3. Transition In (20 frames FadeIn) and Transition Out (20 frames ZoomOut)
+        clip.transition_in = Some(TransitionSpec {
+            transition_type: "FadeIn".to_string(),
+            duration_frames: 20,
+        });
+        clip.transition_out = Some(TransitionSpec {
+            transition_type: "ZoomOut".to_string(),
+            duration_frames: 20,
+        });
+
+        // 4. Audio Fade In (10 frames), volume +6 dB, EQ adjustments
+        clip.audio.volume_db = 6.0;
+        clip.audio.fade_in_frames = 10;
+        clip.audio.eq_low_db = 3.5;
+        clip.audio.eq_high_db = -2.0;
+
+        // Evaluate at frame 10 (halfway through 20-frame FadeIn, at end of 10-frame audio fade-in)
+        let eval_f10 = clip
+            .evaluate_at_timeline_frame(10)
+            .expect("evaluate frame 10");
+        assert!((eval_f10.transform.scale_x - 110.0).abs() < 1e-4);
+        // Opacity should be 100 * (10 / 20) = 50% due to FadeIn transition
+        assert!((eval_f10.transform.opacity - 50.0).abs() < 1e-4);
+        assert!(eval_f10.audio_linear_gain > 1.9); // +6 dB ~= 1.995x linear gain
+
+        // Evaluate at frame 50 (midpoint of clip, no active transition)
+        let eval_f50 = clip
+            .evaluate_at_timeline_frame(50)
+            .expect("evaluate frame 50");
+        assert!((eval_f50.transform.scale_x - 150.0).abs() < 1e-4);
+        assert!((eval_f50.transform.opacity - 100.0).abs() < 1e-4);
+        assert!((eval_f50.color.exposure - 2.0).abs() < 1e-4);
+
+        // 5. Reverse & Freeze Frame evaluation
+        clip.reverse = true;
+        let eval_rev = clip.evaluate_at_timeline_frame(20).unwrap();
+        assert_eq!(eval_rev.source_frame, 80);
+
+        clip.freeze_frame = Some(42);
+        let eval_frozen = clip.evaluate_at_timeline_frame(75).unwrap();
+        assert_eq!(eval_frozen.source_frame, 42);
     }
 
     #[test]

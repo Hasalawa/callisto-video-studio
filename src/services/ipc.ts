@@ -96,6 +96,9 @@ export function createDefaultClip(
       fade_out_frames: 0,
       muted: false,
       noise_reduction: false,
+      eq_low_db: 0,
+      eq_mid_db: 0,
+      eq_high_db: 0,
     },
     text_style: textContent
       ? {
@@ -108,6 +111,11 @@ export function createDefaultClip(
           outline_width: 2,
           background_color_hex: null,
           alignment: 'center',
+          shadow_color_hex: '#000000',
+          shadow_blur: 6,
+          letter_spacing: 0,
+          animation_preset: 'None',
+          template_kind: 'Title',
         }
       : null,
     effects: [],

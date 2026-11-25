@@ -2,7 +2,7 @@
 
 **Product**: Callisto Video Studio  
 **Organization**: Callisto Software Solution  
-**Current Phase**: Phase 3 — Timeline Engine (Active & Verified)
+**Current Phase**: Phase 4 — Editing Features (Active & Verified)
 
 ---
 
@@ -62,12 +62,14 @@ flowchart LR
 
 ---
 
-## Phase 4: Editing Features, Color, Audio & Motion Graphics
-- Interactive on-monitor gizmos for Position, Scale, Rotation, Anchor Point, and Crop handles.
-- Keyframe curve editor (Linear, Bezier, Ease-In, Ease-Out, Hold) across all transform, effect, and audio parameters.
-- Shader-backed visual effects (Gaussian Blur, Sharpen, Exposure, Vignette, Glow, Film Grain, 3D/1D `.cube` LUT loader).
-- Dedicated Audio Mixer with per-track VU peak meters, 3-band parametric EQ, fade handles, and master bus limiter.
-- Rich Title & Lower-Third template engine with custom fonts, outlines, shadows, and keyframed text reveal animations.
+## Phase 4: Editing Features, Color, Audio & Motion Graphics (Completed & Verified)
+- [x] Non-destructive frame evaluator (`Clip::evaluate_at_timeline_frame` / `Sequence::evaluate_frame`) computing exact interpolated state at any playhead frame `F`.
+- [x] Keyframe animation engine (`upsert_keyframe`, `remove_keyframe`, `evaluate_property`) supporting `Linear`, `Bezier` (cubic Hermite smoothstep), `EaseIn`, `EaseOut`, and `Hold` curves across Transform, Color, and Audio parameters.
+- [x] Entry & Exit Transitions (`FadeIn`, `FadeOut`, `CrossDissolve`, `ZoomIn`, `ZoomOut`, `SlideLeft`, `SlideRight`, `BlurTransition`) dynamically modulating clip opacity, scale, position, and blur envelope.
+- [x] Stackable Visual Effects (`Gaussian Blur`, `Sharpen`, `Anamorphic Glow`, `35mm Film Grain`, `Chroma Key`, `Cinema Vignette`) with enable/disable toggles and live intensity sliders (`0%..100%`).
+- [x] Color Grading & 3D LUT Workspace (`Exposure`, `Contrast`, `Saturation`, `Temperature`, `Tint`, `Highlights`, `Shadows`, `Whites`, `Blacks`, `Hue`, `Vignette`, `.cube` 3D LUT presets, and Before/After grade bypass in Program Monitor).
+- [x] Audio Processing Controls (`Volume dB`, `Input Trim Gain dB`, `Stereo Pan`, `Fade In/Out` frame envelopes, 3-Band Parametric EQ `Low 100Hz / Mid 1.2kHz / High 8kHz`, and Broadband Noise Reduction toggle).
+- [x] Text, Lower-Thirds & Motion Graphics Templates (`Title`, `LowerThird`, `Subtitle`, `CalloutBadge`) with `Typewriter`, `FadeUp`, and `ScalePop` frame-accurate reveal animations.
 
 ---
 

@@ -1,6 +1,7 @@
 use crate::error::{CallistoError, CallistoResult};
 use crate::time::FrameRate;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +90,12 @@ pub struct AudioProperties {
     pub fade_out_frames: i64,
     pub muted: bool,
     pub noise_reduction: bool,
+    #[serde(default)]
+    pub eq_low_db: f64,
+    #[serde(default)]
+    pub eq_mid_db: f64,
+    #[serde(default)]
+    pub eq_high_db: f64,
 }
 
 impl Default for AudioProperties {
@@ -101,6 +108,9 @@ impl Default for AudioProperties {
             fade_out_frames: 0,
             muted: false,
             noise_reduction: false,
+            eq_low_db: 0.0,
+            eq_mid_db: 0.0,
+            eq_high_db: 0.0,
         }
     }
 }
@@ -116,6 +126,29 @@ pub struct TextOverlayStyle {
     pub outline_width: f64,
     pub background_color_hex: Option<String>,
     pub alignment: String,
+    #[serde(default = "default_shadow_color")]
+    pub shadow_color_hex: String,
+    #[serde(default = "default_shadow_blur")]
+    pub shadow_blur: f64,
+    #[serde(default)]
+    pub letter_spacing: f64,
+    #[serde(default = "default_text_animation")]
+    pub animation_preset: String,
+    #[serde(default = "default_template_kind")]
+    pub template_kind: String,
+}
+
+fn default_shadow_color() -> String {
+    "#000000".to_string()
+}
+fn default_shadow_blur() -> f64 {
+    6.0
+}
+fn default_text_animation() -> String {
+    "None".to_string()
+}
+fn default_template_kind() -> String {
+    "Title".to_string()
 }
 
 impl Default for TextOverlayStyle {
@@ -130,6 +163,11 @@ impl Default for TextOverlayStyle {
             outline_width: 2.0,
             background_color_hex: None,
             alignment: "center".to_string(),
+            shadow_color_hex: "#000000".to_string(),
+            shadow_blur: 6.0,
+            letter_spacing: 0.0,
+            animation_preset: "None".to_string(),
+            template_kind: "Title".to_string(),
         }
     }
 }
@@ -141,6 +179,8 @@ pub struct EffectInstance {
     pub name: String,
     pub enabled: bool,
     pub intensity: f64,
+    #[serde(default)]
+    pub parameters: HashMap<String, f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,6 +213,20 @@ pub struct SnapResult {
     pub snap_source: Option<String>,
 }
 
+/// The evaluated, keyframe-interpolated state of a clip at a specific timeline frame `F`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvaluatedClipState {
+    pub clip_id: String,
+    pub local_frame: i64,
+    pub source_frame: i64,
+    pub transform: Transform2D,
+    pub crop: CropRect,
+    pub color: ColorGrading,
+    pub audio_linear_gain: f64,
+    pub audio_pan: f64,
+    pub transition_progress: Option<(String, f64)>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Clip {
     pub id: String,
@@ -184,6 +238,8 @@ pub struct Clip {
     pub source_out_frame: i64,
     pub speed: f64,
     pub reverse: bool,
+    #[serde(default)]
+    pub freeze_frame: Option<i64>,
     pub transform: Transform2D,
     pub crop: CropRect,
     pub color: ColorGrading,
@@ -225,6 +281,7 @@ impl Clip {
             source_out_frame: duration_frames,
             speed: 1.0,
             reverse: false,
+            freeze_frame: None,
             transform: Transform2D::default(),
             crop: CropRect::default(),
             color: ColorGrading::default(),
@@ -241,6 +298,252 @@ impl Clip {
 
     pub fn end_frame(&self) -> i64 {
         self.start_frame + self.duration_frames
+    }
+
+    /// Evaluates a single keyframed property at `local_frame` (0..duration_frames),
+    /// supporting `Linear`, `Bezier`, `EaseIn`, `EaseOut`, and `Hold` interpolation.
+    pub fn evaluate_property(&self, property: &str, local_frame: i64, base_value: f64) -> f64 {
+        let mut pts: Vec<&KeyframePoint> = self
+            .keyframes
+            .iter()
+            .filter(|k| k.property == property)
+            .collect();
+        if pts.is_empty() {
+            return base_value;
+        }
+        pts.sort_by_key(|k| k.frame_offset);
+
+        if local_frame <= pts[0].frame_offset {
+            return pts[0].value;
+        }
+        let last = pts[pts.len() - 1];
+        if local_frame >= last.frame_offset {
+            return last.value;
+        }
+
+        for pair in pts.windows(2) {
+            let k0 = pair[0];
+            let k1 = pair[1];
+            if local_frame >= k0.frame_offset && local_frame <= k1.frame_offset {
+                let span = (k1.frame_offset - k0.frame_offset).max(1) as f64;
+                let t = ((local_frame - k0.frame_offset) as f64 / span).clamp(0.0, 1.0);
+                let factor = match k0.interpolation.as_str() {
+                    "Hold" => 0.0,
+                    "EaseIn" => t * t,
+                    "EaseOut" => 1.0 - (1.0 - t) * (1.0 - t),
+                    "Bezier" => t * t * (3.0 - 2.0 * t), // Smoothstep cubic Hermite curve
+                    _ => t,                              // Linear
+                };
+                return k0.value + (k1.value - k0.value) * factor;
+            }
+        }
+        base_value
+    }
+
+    /// Evaluates the full non-destructive state of this clip at timeline frame `timeline_frame`,
+    /// combining keyframe interpolation, speed/reverse/freeze-frame mapping, transitions, and audio fade envelopes.
+    pub fn evaluate_at_timeline_frame(&self, timeline_frame: i64) -> Option<EvaluatedClipState> {
+        if timeline_frame < self.start_frame || timeline_frame >= self.end_frame() {
+            return None;
+        }
+        let local_frame = timeline_frame - self.start_frame;
+
+        // 1. Compute source media frame considering speed, reverse, and freeze_frame
+        let source_frame = if let Some(frozen) = self.freeze_frame {
+            frozen
+        } else if self.reverse {
+            let offset = (local_frame as f64 * self.speed).round() as i64;
+            (self.source_out_frame - offset).max(self.source_in_frame)
+        } else {
+            let offset = (local_frame as f64 * self.speed).round() as i64;
+            (self.source_in_frame + offset).min(self.source_out_frame)
+        };
+
+        // 2. Evaluate Transform2D with keyframe overrides
+        let mut transform = Transform2D {
+            position_x: self.evaluate_property(
+                "transform.position_x",
+                local_frame,
+                self.transform.position_x,
+            ),
+            position_y: self.evaluate_property(
+                "transform.position_y",
+                local_frame,
+                self.transform.position_y,
+            ),
+            scale_x: self.evaluate_property(
+                "transform.scale_x",
+                local_frame,
+                self.transform.scale_x,
+            ),
+            scale_y: self.evaluate_property(
+                "transform.scale_y",
+                local_frame,
+                self.transform.scale_y,
+            ),
+            rotation_deg: self.evaluate_property(
+                "transform.rotation_deg",
+                local_frame,
+                self.transform.rotation_deg,
+            ),
+            anchor_x: self.transform.anchor_x,
+            anchor_y: self.transform.anchor_y,
+            opacity: self.evaluate_property(
+                "transform.opacity",
+                local_frame,
+                self.transform.opacity,
+            ),
+        };
+
+        // 3. Apply Transition In / Transition Out envelope to transform & opacity
+        let mut transition_progress = None;
+        if let Some(trans_in) = &self.transition_in {
+            let dur = trans_in.duration_frames.max(1);
+            if local_frame < dur {
+                let p = (local_frame as f64 / dur as f64).clamp(0.0, 1.0);
+                transition_progress = Some((trans_in.transition_type.clone(), p));
+                match trans_in.transition_type.as_str() {
+                    "FadeIn" | "CrossDissolve" | "BlurTransition" => {
+                        transform.opacity *= p;
+                    }
+                    "ZoomIn" => {
+                        transform.opacity *= p;
+                        let zoom = 0.5 + 0.5 * p;
+                        transform.scale_x *= zoom;
+                        transform.scale_y *= zoom;
+                    }
+                    "SlideLeft" => {
+                        transform.position_x += (1.0 - p) * -400.0;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let frames_from_end = self.duration_frames - local_frame;
+        if let Some(trans_out) = &self.transition_out {
+            let dur = trans_out.duration_frames.max(1);
+            if frames_from_end <= dur {
+                let p = (frames_from_end as f64 / dur as f64).clamp(0.0, 1.0);
+                transition_progress = Some((trans_out.transition_type.clone(), p));
+                match trans_out.transition_type.as_str() {
+                    "FadeOut" | "CrossDissolve" | "BlurTransition" => {
+                        transform.opacity *= p;
+                    }
+                    "ZoomOut" => {
+                        transform.opacity *= p;
+                        let zoom = 0.5 + 0.5 * p;
+                        transform.scale_x *= zoom;
+                        transform.scale_y *= zoom;
+                    }
+                    "SlideRight" => {
+                        transform.position_x += (1.0 - p) * 400.0;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // 4. Evaluate ColorGrading with keyframe overrides
+        let color = ColorGrading {
+            exposure: self.evaluate_property("color.exposure", local_frame, self.color.exposure),
+            contrast: self.evaluate_property("color.contrast", local_frame, self.color.contrast),
+            highlights: self.evaluate_property(
+                "color.highlights",
+                local_frame,
+                self.color.highlights,
+            ),
+            shadows: self.evaluate_property("color.shadows", local_frame, self.color.shadows),
+            whites: self.color.whites,
+            blacks: self.color.blacks,
+            temperature: self.evaluate_property(
+                "color.temperature",
+                local_frame,
+                self.color.temperature,
+            ),
+            tint: self.evaluate_property("color.tint", local_frame, self.color.tint),
+            saturation: self.evaluate_property(
+                "color.saturation",
+                local_frame,
+                self.color.saturation,
+            ),
+            hue: self.evaluate_property("color.hue", local_frame, self.color.hue),
+            vignette: self.evaluate_property("color.vignette", local_frame, self.color.vignette),
+            lut_path: self.color.lut_path.clone(),
+        };
+
+        // 5. Evaluate Audio linear gain (dB + fade-in + fade-out envelope)
+        let audio_linear_gain = if self.audio.muted {
+            0.0
+        } else {
+            let db = self.evaluate_property(
+                "audio.volume_db",
+                local_frame,
+                self.audio.volume_db + self.audio.gain_db,
+            );
+            let mut linear = 10.0_f64.powf(db / 20.0);
+            if self.audio.fade_in_frames > 0 && local_frame < self.audio.fade_in_frames {
+                linear *= (local_frame as f64 / self.audio.fade_in_frames as f64).clamp(0.0, 1.0);
+            }
+            if self.audio.fade_out_frames > 0 && frames_from_end <= self.audio.fade_out_frames {
+                linear *=
+                    (frames_from_end as f64 / self.audio.fade_out_frames as f64).clamp(0.0, 1.0);
+            }
+            linear.clamp(0.0, 4.0)
+        };
+
+        let audio_pan = self
+            .evaluate_property("audio.pan", local_frame, self.audio.pan)
+            .clamp(-100.0, 100.0);
+
+        Some(EvaluatedClipState {
+            clip_id: self.id.clone(),
+            local_frame,
+            source_frame,
+            transform,
+            crop: self.crop.clone(),
+            color,
+            audio_linear_gain,
+            audio_pan,
+            transition_progress,
+        })
+    }
+
+    /// Inserts or updates a keyframe at `frame_offset` (relative to clip start).
+    pub fn upsert_keyframe(
+        &mut self,
+        property: impl Into<String>,
+        frame_offset: i64,
+        value: f64,
+        interpolation: impl Into<String>,
+    ) -> KeyframePoint {
+        let prop = property.into();
+        let interp = interpolation.into();
+        let clamped_offset = frame_offset.clamp(0, self.duration_frames);
+
+        if let Some(existing) = self
+            .keyframes
+            .iter_mut()
+            .find(|k| k.property == prop && k.frame_offset == clamped_offset)
+        {
+            existing.value = value;
+            existing.interpolation = interp;
+            return existing.clone();
+        }
+
+        let kf = KeyframePoint {
+            id: format!("kf-{}", Uuid::new_v4()),
+            property: prop,
+            frame_offset: clamped_offset,
+            value,
+            interpolation: interp,
+        };
+        self.keyframes.push(kf.clone());
+        self.keyframes.sort_by_key(|k| k.frame_offset);
+        kf
+    }
+
+    pub fn remove_keyframe(&mut self, keyframe_id: &str) {
+        self.keyframes.retain(|k| k.id != keyframe_id);
     }
 
     /// Non-destructively splits this clip at `split_frame` (in timeline coordinates),
@@ -274,7 +577,6 @@ impl Clip {
     }
 
     /// Non-destructively trims the clip to `[new_start_frame, new_start_frame + new_duration_frames]`.
-    /// Updates `source_in_frame` and `source_out_frame` proportionally so the underlying frames remain aligned.
     pub fn trim(&mut self, new_start_frame: i64, new_duration_frames: i64) -> CallistoResult<()> {
         if new_start_frame < 0 || new_duration_frames <= 0 {
             return Err(CallistoError::ValidationError(
@@ -402,8 +704,42 @@ impl Sequence {
         max_clip_end.max(min_horizon)
     }
 
-    /// Computes magnetic snapping against timeline zero, playhead, markers, and all clip start/end boundaries
-    /// (excluding `ignore_clip_id` if provided).
+    /// Evaluates all active visible/audible clips across the sequence at `timeline_frame`.
+    pub fn evaluate_frame(&self, timeline_frame: i64) -> Vec<EvaluatedClipState> {
+        let any_solo = self.tracks.iter().any(|t| t.solo);
+        let mut results = Vec::new();
+        for track in &self.tracks {
+            if track.kind == TrackKind::Audio {
+                if track.muted || (any_solo && !track.solo) {
+                    continue;
+                }
+            } else if !track.visible {
+                continue;
+            }
+            for clip in &track.clips {
+                if let Some(state) = clip.evaluate_at_timeline_frame(timeline_frame) {
+                    results.push(state);
+                }
+            }
+        }
+        results
+    }
+
+    pub fn find_clip_mut(&mut self, clip_id: &str) -> CallistoResult<&mut Clip> {
+        for track in &mut self.tracks {
+            if let Some(pos) = track.clips.iter().position(|c| c.id == clip_id) {
+                if track.locked {
+                    return Err(CallistoError::ValidationError(format!(
+                        "Track '{}' is locked",
+                        track.name
+                    )));
+                }
+                return Ok(&mut track.clips[pos]);
+            }
+        }
+        Err(CallistoError::NotFound(format!("Clip '{}' not found", clip_id)))
+    }
+
     pub fn compute_magnetic_snap(
         &self,
         candidate_frame: i64,
@@ -416,14 +752,12 @@ impl Sequence {
         let mut best_frame = clamped_candidate;
         let mut snap_source = None;
 
-        // 1. Check timeline start (frame 0)
         if clamped_candidate <= threshold_frames {
             best_distance = clamped_candidate;
             best_frame = 0;
             snap_source = Some("Timeline Start (00:00:00:00)".to_string());
         }
 
-        // 2. Check playhead
         let dist_playhead = (clamped_candidate - playhead_frame).abs();
         if dist_playhead <= threshold_frames && dist_playhead < best_distance {
             best_distance = dist_playhead;
@@ -431,7 +765,6 @@ impl Sequence {
             snap_source = Some(format!("Playhead ({}f)", playhead_frame));
         }
 
-        // 3. Check timeline markers
         for marker in &self.markers {
             let dist = (clamped_candidate - marker.frame).abs();
             if dist <= threshold_frames && dist < best_distance {
@@ -441,7 +774,6 @@ impl Sequence {
             }
         }
 
-        // 4. Check all clip boundaries across all tracks
         for track in &self.tracks {
             for clip in &track.clips {
                 if ignore_clip_id == Some(clip.id.as_str()) {
@@ -488,9 +820,6 @@ impl Sequence {
         Err(CallistoError::NotFound(format!("Clip '{}' not found", clip_id)))
     }
 
-    /// Moves a clip to a new start frame and optionally a new target track.
-    /// Automatically resolves overlaps on the destination track by truncating or shifting colliding clips,
-    /// and moves grouped clips (`group_id`) by the same frame delta.
     pub fn move_clip(
         &mut self,
         clip_id: &str,
@@ -556,7 +885,6 @@ impl Sequence {
             self.tracks[dest_idx].sort_clips_by_start();
         }
 
-        // If the clip belongs to a linked group, shift all other unlocked members of the group by delta_frames
         if let Some(gid) = group_id {
             if delta_frames != 0 {
                 for track in &mut self.tracks {
@@ -576,7 +904,6 @@ impl Sequence {
         Ok(())
     }
 
-    /// Trims a clip's `start_frame` and `duration_frames` with integer frame accuracy.
     pub fn trim_clip(
         &mut self,
         clip_id: &str,
@@ -599,7 +926,6 @@ impl Sequence {
         Err(CallistoError::NotFound(format!("Clip '{}' not found", clip_id)))
     }
 
-    /// Performs a slip edit on a clip, shifting `source_in_frame` and `source_out_frame` by `delta_frames`.
     pub fn slip_clip(
         &mut self,
         clip_id: &str,
@@ -621,8 +947,6 @@ impl Sequence {
         Err(CallistoError::NotFound(format!("Clip '{}' not found", clip_id)))
     }
 
-    /// Performs a roll edit between two adjacent clips (`left_clip_id` and `right_clip_id`) on the same track,
-    /// moving their shared edit point by `delta_frames` without leaving a gap or changing total duration.
     pub fn roll_edit_clips(
         &mut self,
         left_clip_id: &str,
@@ -671,8 +995,6 @@ impl Sequence {
         ))
     }
 
-    /// Deletes a clip and shifts all subsequent clips on that track (`clip.start_frame >= deleted_end`)
-    /// backward by `deleted_clip.duration_frames` (Ripple Delete).
     pub fn ripple_delete_clip(&mut self, clip_id: &str) -> CallistoResult<()> {
         for track in &mut self.tracks {
             if let Some(pos) = track.clips.iter().position(|c| c.id == clip_id) {
@@ -698,7 +1020,6 @@ impl Sequence {
         Err(CallistoError::NotFound(format!("Clip '{}' not found", clip_id)))
     }
 
-    /// Groups multiple clips together under a shared `group_id` so moving one moves all members.
     pub fn group_clips(&mut self, clip_ids: &[String]) -> CallistoResult<String> {
         if clip_ids.len() < 2 {
             return Err(CallistoError::ValidationError(
@@ -735,7 +1056,12 @@ impl Sequence {
         }
     }
 
-    pub fn add_marker(&mut self, frame: i64, label: impl Into<String>, color_hex: impl Into<String>) -> TimelineMarker {
+    pub fn add_marker(
+        &mut self,
+        frame: i64,
+        label: impl Into<String>,
+        color_hex: impl Into<String>,
+    ) -> TimelineMarker {
         let marker = TimelineMarker {
             id: format!("mkr-{}", Uuid::new_v4()),
             frame: frame.max(0),

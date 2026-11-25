@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.4.0] - 2026-11-25 (Phase 4: Editing Features Release)
+
+### Added
+- **Non-Destructive Frame Evaluator & Keyframe Curve Engine (`callisto-core::timeline`)**:
+  - `Clip::evaluate_property` & `Clip::evaluate_at_timeline_frame`: Evaluates keyframe curves (`Linear`, `Bezier`, `EaseIn`, `EaseOut`, `Hold`), speed/reverse/freeze-frame time remapping, entry/exit transition envelopes, color grading, and audio dB/fade envelopes at any integer frame.
+  - `Sequence::evaluate_frame`: Evaluates all visible and audible tracks (respecting track mute, solo, and visibility) at a given playhead frame.
+- **Transitions, Effects Stack, Color LUTs, 3-Band Audio EQ & Animated Titles**:
+  - Entry and Exit transitions (`FadeIn`, `FadeOut`, `CrossDissolve`, `ZoomIn`, `ZoomOut`, `SlideLeft`, `SlideRight`, `BlurTransition`).
+  - Effect intensity controls (`0..100%`) and live canvas blur/grade evaluation in `PreviewMonitorPanel`.
+  - Color grading controls for `Whites`, `Blacks`, `Hue`, and `.cube` 3D LUT presets.
+  - 3-band Audio Equalizer (`Low 100Hz`, `Mid 1.2kHz`, `High 8kHz`), Input Trim Gain, and Voice Isolation / Noise Reduction toggle.
+  - Motion graphics text templates (`Title`, `LowerThird`, `Subtitle`, `CalloutBadge`) and reveal animations (`Typewriter`, `FadeUp`, `ScalePop`).
+
+---
+
 ## [0.3.0] - 2026-11-25 (Phase 3: Timeline Engine Release)
 
 ### Added

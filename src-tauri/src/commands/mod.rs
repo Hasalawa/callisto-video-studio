@@ -1,8 +1,8 @@
 use crate::state::AppState;
 use callisto_core::{
-    build_minimal_isobmff_mp4, build_valid_pcm_wav, AspectRatio, BackupInfo, Clip, FrameRate,
-    MediaAsset, MissingMediaReport, ProjectDocument, ProjectService, ProjectSettings,
-    TextOverlayStyle, Track, TrackKind, CALLISTO_APP_VERSION,
+    build_minimal_isobmff_mp4, build_valid_pcm_wav, AspectRatio, BackupInfo, Clip,
+    EvaluatedClipState, FrameRate, MediaAsset, MissingMediaReport, ProjectDocument, ProjectService,
+    ProjectSettings, TextOverlayStyle, Track, TrackKind, TransitionSpec, CALLISTO_APP_VERSION,
 };
 use callisto_db::{
     CacheCleanupReport, CacheStats, ExportJobRecord, RecentProjectRecord, UserPreferences,
@@ -729,6 +729,81 @@ pub fn add_timeline_marker(
 ) -> Result<ProjectDocument, String> {
     let color = color_hex.unwrap_or_else(|| "#f59e0b".to_string());
     project.active_sequence_mut().add_marker(frame, label, color);
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn evaluate_sequence_frame(
+    project: ProjectDocument,
+    timeline_frame: i64,
+) -> Result<Vec<EvaluatedClipState>, String> {
+    Ok(project.active_sequence().evaluate_frame(timeline_frame))
+}
+
+#[tauri::command]
+pub fn upsert_clip_keyframe(
+    mut project: ProjectDocument,
+    clip_id: String,
+    property: String,
+    frame_offset: i64,
+    value: f64,
+    interpolation: String,
+) -> Result<ProjectDocument, String> {
+    {
+        let clip = project
+            .active_sequence_mut()
+            .find_clip_mut(&clip_id)
+            .map_err(|e| e.to_string())?;
+        clip.upsert_keyframe(property, frame_offset, value, interpolation);
+    }
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn remove_clip_keyframe(
+    mut project: ProjectDocument,
+    clip_id: String,
+    keyframe_id: String,
+) -> Result<ProjectDocument, String> {
+    {
+        let clip = project
+            .active_sequence_mut()
+            .find_clip_mut(&clip_id)
+            .map_err(|e| e.to_string())?;
+        clip.remove_keyframe(&keyframe_id);
+    }
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn set_clip_transition(
+    mut project: ProjectDocument,
+    clip_id: String,
+    edge: String,
+    transition_type: Option<String>,
+    duration_frames: i64,
+) -> Result<ProjectDocument, String> {
+    {
+        let clip = project
+            .active_sequence_mut()
+            .find_clip_mut(&clip_id)
+            .map_err(|e| e.to_string())?;
+        let spec = transition_type.map(|t| TransitionSpec {
+            transition_type: t,
+            duration_frames: duration_frames.max(1),
+        });
+        if edge.eq_ignore_ascii_case("in") {
+            clip.transition_in = spec;
+        } else {
+            clip.transition_out = spec;
+        }
+    }
     project.metadata.updated_at = Utc::now();
     project.metadata.dirty = true;
     Ok(project)

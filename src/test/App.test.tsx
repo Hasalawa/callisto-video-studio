@@ -2,7 +2,11 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
 import { buildInitialProjectDocument } from '../services/ipc';
-import { computeMagneticSnapFrame, framesToTimecode } from '../types/callisto';
+import {
+  computeMagneticSnapFrame,
+  evaluateClipAtTimelineFrame,
+  framesToTimecode,
+} from '../types/callisto';
 import { useProjectStore } from '../store/useProjectStore';
 import { useWorkspaceStore } from '../store/useWorkspaceStore';
 
@@ -292,5 +296,88 @@ describe('Callisto Video Studio — Phase 1-3 Verification Suite', () => {
     // 7. Undo restores ripple-deleted clip
     useProjectStore.getState().undo();
     expect(useProjectStore.getState().project.sequences[0].tracks[2].clips.length).toBe(2);
+  });
+
+  it('executes Phase 4 editing features: keyframe interpolation, transitions, effects stack, color LUTs, 3-band audio EQ, and animated titles', async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(useProjectStore.getState().systemCapabilities).not.toBeNull();
+    });
+
+    const primaryClipId = useProjectStore.getState().project.sequences[0].tracks[2].clips[0].id;
+    useProjectStore.getState().selectClip(primaryClipId);
+
+    // 1. Keyframe animation on transform.scale_x (100% @ 0f -> 200% @ 100f Linear)
+    useProjectStore
+      .getState()
+      .upsertKeyframeOnSelectedClip('transform.scale_x', 0, 100, 'Linear');
+    useProjectStore
+      .getState()
+      .upsertKeyframeOnSelectedClip('transform.scale_x', 100, 200, 'Linear');
+
+    // 2. Entry FadeIn transition (20f) and Exit ZoomOut transition (20f)
+    useProjectStore.getState().setTransitionOnSelectedClip('in', 'FadeIn', 20);
+    useProjectStore.getState().setTransitionOnSelectedClip('out', 'ZoomOut', 20);
+
+    // 3. Visual Effects stack + intensity slider
+    useProjectStore
+      .getState()
+      .addEffectToSelectedClip('gaussian_blur', 'Gaussian Blur');
+    const addedEffectId =
+      useProjectStore.getState().project.sequences[0].tracks[2].clips[0].effects[0].id;
+    useProjectStore.getState().updateEffectIntensityOnSelectedClip(addedEffectId, 75);
+
+    // 4. Color Grading + 3D LUT + Audio 3-Band EQ + Reverse & Freeze Frame + Title LowerThird
+    useProjectStore.getState().updateSelectedClip((c) => ({
+      ...c,
+      color: {
+        ...c.color,
+        exposure: 1.2,
+        contrast: 15,
+        lut_path: 'Teal_And_Orange_Cinema.cube',
+      },
+      audio: {
+        ...c.audio,
+        volume_db: 6,
+        fade_in_frames: 10,
+        eq_low_db: 4.0,
+        eq_mid_db: -1.5,
+        eq_high_db: 2.5,
+        noise_reduction: true,
+      },
+      text_style: {
+        content: 'CALLISTO BROADCAST LOWER THIRD',
+        font_family: 'Inter',
+        font_size: 48,
+        font_weight: 700,
+        color_hex: '#FFFFFF',
+        outline_color_hex: '#000000',
+        outline_width: 2,
+        background_color_hex: null,
+        alignment: 'center',
+        template_kind: 'LowerThird',
+        animation_preset: 'Typewriter',
+      },
+    }));
+
+    const updatedClip =
+      useProjectStore.getState().project.sequences[0].tracks[2].clips[0];
+    expect(updatedClip.keyframes.length).toBe(2);
+    expect(updatedClip.effects[0].intensity).toBe(75);
+    expect(updatedClip.color.lut_path).toBe('Teal_And_Orange_Cinema.cube');
+    expect(updatedClip.audio.eq_low_db).toBe(4.0);
+    expect(updatedClip.text_style?.template_kind).toBe('LowerThird');
+
+    // Evaluate non-destructive frame state at timeline frame 10 (halfway through 20f FadeIn)
+    const evalF10 = evaluateClipAtTimelineFrame(updatedClip, 10)!;
+    expect(evalF10.transform.scale_x).toBeCloseTo(110, 2);
+    expect(evalF10.transform.opacity).toBeCloseTo(50, 2);
+    expect(evalF10.audio_linear_gain).toBeGreaterThan(1.9);
+
+    // Evaluate at timeline frame 50 (midpoint, full opacity, interpolated scale = 150%)
+    const evalF50 = evaluateClipAtTimelineFrame(updatedClip, 50)!;
+    expect(evalF50.transform.scale_x).toBeCloseTo(150, 2);
+    expect(evalF50.transform.opacity).toBeCloseTo(100, 2);
   });
 });

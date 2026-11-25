@@ -12,7 +12,11 @@ import {
 } from 'lucide-react';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useWorkspaceStore } from '../../store/useWorkspaceStore';
-import { framesToTimecode, PlaybackQuality } from '../../types/callisto';
+import {
+  evaluateClipAtTimelineFrame,
+  framesToTimecode,
+  PlaybackQuality,
+} from '../../types/callisto';
 
 export const PreviewMonitorPanel: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -104,41 +108,78 @@ export const PreviewMonitorPanel: React.FC = () => {
       );
 
       for (const clip of activeClips) {
+        const evalState =
+          evaluateClipAtTimelineFrame(clip, playheadFrame) ?? {
+            local_frame: playheadFrame - clip.start_frame,
+            source_frame: clip.source_in_frame + (playheadFrame - clip.start_frame),
+            transform: clip.transform,
+            crop: clip.crop,
+            color: clip.color,
+            audio_linear_gain: 1,
+            audio_pan: 0,
+            transition_progress: null,
+          };
+
         ctx.save();
 
-        // Apply non-destructive Transform2D
-        const centerX = renderW / 2 + (clip.transform.position_x / 1920) * renderW;
-        const centerY = renderH / 2 + (clip.transform.position_y / 1080) * renderH;
+        // Apply keyframe-interpolated & transition-modulated Transform2D
+        const centerX =
+          renderW / 2 + (evalState.transform.position_x / 1920) * renderW;
+        const centerY =
+          renderH / 2 + (evalState.transform.position_y / 1080) * renderH;
         ctx.translate(centerX, centerY);
-        ctx.rotate((clip.transform.rotation_deg * Math.PI) / 180);
-        ctx.scale(clip.transform.scale_x / 100, clip.transform.scale_y / 100);
-        ctx.globalAlpha = Math.min(1, Math.max(0, clip.transform.opacity / 100));
+        ctx.rotate((evalState.transform.rotation_deg * Math.PI) / 180);
+        ctx.scale(
+          evalState.transform.scale_x / 100,
+          evalState.transform.scale_y / 100
+        );
+        ctx.globalAlpha = Math.min(
+          1,
+          Math.max(0, evalState.transform.opacity / 100)
+        );
 
         // Apply Crop clipping region
-        const cropLeft = -renderW / 2 + (clip.crop.left / 100) * renderW;
-        const cropTop = -renderH / 2 + (clip.crop.top / 100) * renderH;
+        const cropLeft = -renderW / 2 + (evalState.crop.left / 100) * renderW;
+        const cropTop = -renderH / 2 + (evalState.crop.top / 100) * renderH;
         const cropW =
-          renderW * Math.max(0.05, 1 - (clip.crop.left + clip.crop.right) / 100);
+          renderW *
+          Math.max(0.05, 1 - (evalState.crop.left + evalState.crop.right) / 100);
         const cropH =
-          renderH * Math.max(0.05, 1 - (clip.crop.top + clip.crop.bottom) / 100);
+          renderH *
+          Math.max(0.05, 1 - (evalState.crop.top + evalState.crop.bottom) / 100);
 
         ctx.beginPath();
         ctx.rect(cropLeft, cropTop, cropW, cropH);
         ctx.clip();
 
-        // Apply Color Grading filter unless Before/After bypass is active
+        // Apply Color Grading + Active Visual Effects stack unless Before/After bypass is active
         if (!beforeAfterBypass) {
-          const brightness = Math.max(20, 100 + clip.color.exposure * 15);
-          const contrast = Math.max(20, 100 + clip.color.contrast);
-          const saturate = Math.max(0, clip.color.saturation);
-          const hueRotate = clip.color.hue + clip.color.temperature * 0.4;
-          ctx.filter = `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturate}%) hue-rotate(${hueRotate}deg)`;
+          const brightness = Math.max(20, 100 + evalState.color.exposure * 15);
+          const contrast = Math.max(20, 100 + evalState.color.contrast);
+          const saturate = Math.max(0, evalState.color.saturation);
+          const hueRotate =
+            evalState.color.hue + evalState.color.temperature * 0.4;
+
+          let blurPx = 0;
+          for (const fx of clip.effects) {
+            if (fx.enabled && fx.effect_type === 'gaussian_blur') {
+              blurPx += (fx.intensity / 100) * 12 * qualityScale;
+            }
+          }
+          if (
+            evalState.transition_progress &&
+            evalState.transition_progress[0] === 'BlurTransition'
+          ) {
+            blurPx += (1 - evalState.transition_progress[1]) * 14 * qualityScale;
+          }
+
+          ctx.filter = `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturate}%) hue-rotate(${hueRotate}deg)${
+            blurPx > 0 ? ` blur(${blurPx.toFixed(1)}px)` : ''
+          }`;
         }
 
         if (track.kind === 'Video') {
-          // Render dynamic animated frame representing video stream at playheadFrame
-          const localFrame = playheadFrame - clip.start_frame;
-          const phase = (localFrame * clip.speed) / 45;
+          const phase = evalState.source_frame / 45;
 
           const frameGrad = ctx.createLinearGradient(
             -renderW / 2,
@@ -152,7 +193,6 @@ export const PreviewMonitorPanel: React.FC = () => {
           ctx.fillStyle = frameGrad;
           ctx.fillRect(-renderW / 2, -renderH / 2, renderW, renderH);
 
-          // Animated subtle horizon grid & motion waveform inside video frame
           ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
           ctx.lineWidth = 1;
           for (let gx = -renderW / 2; gx < renderW / 2; gx += 40 * qualityScale) {
@@ -162,7 +202,6 @@ export const PreviewMonitorPanel: React.FC = () => {
             ctx.stroke();
           }
 
-          // Animated studio pulse orb
           const orbX = Math.sin(phase) * (renderW * 0.22);
           const orbY = Math.cos(phase * 0.7) * (renderH * 0.12);
           const orbGrad = ctx.createRadialGradient(
@@ -181,11 +220,12 @@ export const PreviewMonitorPanel: React.FC = () => {
           ctx.arc(orbX, orbY, renderH * 0.35, 0, Math.PI * 2);
           ctx.fill();
 
-          // Clip HUD Watermark
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
           ctx.font = `${Math.max(10, Math.round(12 * qualityScale))}px monospace`;
           ctx.fillText(
-            `${clip.name} [In:${clip.source_in_frame} Out:${clip.source_out_frame} · ${clip.speed.toFixed(2)}x]`,
+            `${clip.name} [Src:${evalState.source_frame}f · ${clip.speed.toFixed(2)}x${
+              clip.reverse ? ' REV' : ''
+            }${evalState.color.lut_path ? ` · LUT:${evalState.color.lut_path}` : ''}]`,
             -renderW / 2 + 16 * qualityScale,
             renderH / 2 - 16 * qualityScale
           );
@@ -199,17 +239,58 @@ export const PreviewMonitorPanel: React.FC = () => {
             (clip.text_style.alignment as CanvasTextAlign) || 'center';
           ctx.textBaseline = 'middle';
 
+          // Text Animation Preset evaluation (Typewriter, FadeUp, ScalePop)
+          let renderedText = clip.text_style.content;
+          let animOffsetY = 0;
+          if (clip.text_style.animation_preset === 'Typewriter') {
+            const revealRatio = Math.min(
+              1,
+              evalState.local_frame / Math.max(1, Math.min(45, clip.duration_frames))
+            );
+            const charCount = Math.max(
+              1,
+              Math.round(renderedText.length * revealRatio)
+            );
+            renderedText = renderedText.slice(0, charCount);
+          } else if (clip.text_style.animation_preset === 'FadeUp') {
+            const p = Math.min(1, evalState.local_frame / 20);
+            animOffsetY = (1 - p) * 28 * qualityScale;
+          }
+
+          const templateY =
+            clip.text_style.template_kind === 'LowerThird'
+              ? renderH * 0.32 + animOffsetY
+              : clip.text_style.template_kind === 'Subtitle'
+                ? renderH * 0.38 + animOffsetY
+                : animOffsetY;
+
+          if (clip.text_style.template_kind === 'LowerThird') {
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+            ctx.fillRect(
+              -renderW * 0.42,
+              templateY - scaledFontSize * 0.8,
+              renderW * 0.84,
+              scaledFontSize * 1.6
+            );
+            ctx.fillStyle = '#3b82f6';
+            ctx.fillRect(
+              -renderW * 0.42,
+              templateY - scaledFontSize * 0.8,
+              4 * qualityScale,
+              scaledFontSize * 1.6
+            );
+          }
+
           if (clip.text_style.outline_width > 0) {
             ctx.strokeStyle = clip.text_style.outline_color_hex;
             ctx.lineWidth = clip.text_style.outline_width * qualityScale;
-            ctx.strokeText(clip.text_style.content, 0, 0);
+            ctx.strokeText(renderedText, 0, templateY);
           }
           ctx.fillStyle = clip.text_style.color_hex;
-          ctx.fillText(clip.text_style.content, 0, 0);
+          ctx.fillText(renderedText, 0, templateY);
         }
 
-        // Vignette overlay if configured
-        if (!beforeAfterBypass && clip.color.vignette > 0) {
+        if (!beforeAfterBypass && evalState.color.vignette > 0) {
           const vigGrad = ctx.createRadialGradient(
             0,
             0,
@@ -221,7 +302,7 @@ export const PreviewMonitorPanel: React.FC = () => {
           vigGrad.addColorStop(0, 'rgba(0,0,0,0)');
           vigGrad.addColorStop(
             1,
-            `rgba(0,0,0,${Math.min(0.85, clip.color.vignette / 100)})`
+            `rgba(0,0,0,${Math.min(0.85, evalState.color.vignette / 100)})`
           );
           ctx.fillStyle = vigGrad;
           ctx.fillRect(-renderW / 2, -renderH / 2, renderW, renderH);

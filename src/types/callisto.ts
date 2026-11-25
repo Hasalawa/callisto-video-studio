@@ -102,6 +102,9 @@ export interface AudioProperties {
   fade_out_frames: number;
   muted: boolean;
   noise_reduction: boolean;
+  eq_low_db?: number;
+  eq_mid_db?: number;
+  eq_high_db?: number;
 }
 
 export interface TextOverlayStyle {
@@ -114,6 +117,11 @@ export interface TextOverlayStyle {
   outline_width: number;
   background_color_hex: string | null;
   alignment: string;
+  shadow_color_hex?: string;
+  shadow_blur?: number;
+  letter_spacing?: number;
+  animation_preset?: string;
+  template_kind?: string;
 }
 
 export interface EffectInstance {
@@ -122,6 +130,7 @@ export interface EffectInstance {
   name: string;
   enabled: boolean;
   intensity: number;
+  parameters?: Record<string, number>;
 }
 
 export interface KeyframePoint {
@@ -150,6 +159,18 @@ export interface SnapResult {
   snap_source: string | null;
 }
 
+export interface EvaluatedClipState {
+  clip_id: string;
+  local_frame: number;
+  source_frame: number;
+  transform: Transform2D;
+  crop: CropRect;
+  color: ColorGrading;
+  audio_linear_gain: number;
+  audio_pan: number;
+  transition_progress: [string, number] | null;
+}
+
 export interface Clip {
   id: string;
   asset_id: string | null;
@@ -160,6 +181,7 @@ export interface Clip {
   source_out_frame: number;
   speed: number;
   reverse: boolean;
+  freeze_frame?: number | null;
   transform: Transform2D;
   crop: CropRect;
   color: ColorGrading;
@@ -407,5 +429,217 @@ export function computeMagneticSnapFrame(
     snapped_frame: bestFrame,
     did_snap: snapSource !== null,
     snap_source: snapSource,
+  };
+}
+
+/**
+ * Evaluates a single keyframed property on a clip at `localFrame` (0..duration_frames),
+ * supporting Linear, Bezier, EaseIn, EaseOut, and Hold curves.
+ */
+export function evaluateClipPropertyAtFrame(
+  clip: Clip,
+  property: string,
+  localFrame: number,
+  baseValue: number
+): number {
+  const pts = clip.keyframes
+    .filter((k) => k.property === property)
+    .sort((a, b) => a.frame_offset - b.frame_offset);
+
+  if (pts.length === 0) return baseValue;
+  if (localFrame <= pts[0].frame_offset) return pts[0].value;
+  const last = pts[pts.length - 1];
+  if (localFrame >= last.frame_offset) return last.value;
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const k0 = pts[i];
+    const k1 = pts[i + 1];
+    if (localFrame >= k0.frame_offset && localFrame <= k1.frame_offset) {
+      const span = Math.max(1, k1.frame_offset - k0.frame_offset);
+      const t = Math.min(1, Math.max(0, (localFrame - k0.frame_offset) / span));
+      let factor = t;
+      if (k0.interpolation === 'Hold') factor = 0;
+      else if (k0.interpolation === 'EaseIn') factor = t * t;
+      else if (k0.interpolation === 'EaseOut') factor = 1 - (1 - t) * (1 - t);
+      else if (k0.interpolation === 'Bezier') factor = t * t * (3 - 2 * t);
+      return k0.value + (k1.value - k0.value) * factor;
+    }
+  }
+  return baseValue;
+}
+
+/**
+ * Evaluates a clip's non-destructive Transform, Color, Transition envelope, and Audio gain
+ * at timeline frame `timelineFrame`.
+ */
+export function evaluateClipAtTimelineFrame(
+  clip: Clip,
+  timelineFrame: number
+): EvaluatedClipState | null {
+  if (
+    timelineFrame < clip.start_frame ||
+    timelineFrame >= clip.start_frame + clip.duration_frames
+  ) {
+    return null;
+  }
+
+  const localFrame = timelineFrame - clip.start_frame;
+  let sourceFrame = clip.source_in_frame + Math.round(localFrame * clip.speed);
+  if (clip.freeze_frame !== undefined && clip.freeze_frame !== null) {
+    sourceFrame = clip.freeze_frame;
+  } else if (clip.reverse) {
+    sourceFrame = Math.max(
+      clip.source_in_frame,
+      clip.source_out_frame - Math.round(localFrame * clip.speed)
+    );
+  }
+
+  const transform: Transform2D = {
+    position_x: evaluateClipPropertyAtFrame(
+      clip,
+      'transform.position_x',
+      localFrame,
+      clip.transform.position_x
+    ),
+    position_y: evaluateClipPropertyAtFrame(
+      clip,
+      'transform.position_y',
+      localFrame,
+      clip.transform.position_y
+    ),
+    scale_x: evaluateClipPropertyAtFrame(
+      clip,
+      'transform.scale_x',
+      localFrame,
+      clip.transform.scale_x
+    ),
+    scale_y: evaluateClipPropertyAtFrame(
+      clip,
+      'transform.scale_y',
+      localFrame,
+      clip.transform.scale_y
+    ),
+    rotation_deg: evaluateClipPropertyAtFrame(
+      clip,
+      'transform.rotation_deg',
+      localFrame,
+      clip.transform.rotation_deg
+    ),
+    anchor_x: clip.transform.anchor_x,
+    anchor_y: clip.transform.anchor_y,
+    opacity: evaluateClipPropertyAtFrame(
+      clip,
+      'transform.opacity',
+      localFrame,
+      clip.transform.opacity
+    ),
+  };
+
+  let transitionProgress: [string, number] | null = null;
+  if (clip.transition_in) {
+    const dur = Math.max(1, clip.transition_in.duration_frames);
+    if (localFrame < dur) {
+      const p = Math.min(1, Math.max(0, localFrame / dur));
+      transitionProgress = [clip.transition_in.transition_type, p];
+      if (
+        clip.transition_in.transition_type === 'FadeIn' ||
+        clip.transition_in.transition_type === 'CrossDissolve' ||
+        clip.transition_in.transition_type === 'BlurTransition'
+      ) {
+        transform.opacity *= p;
+      } else if (clip.transition_in.transition_type === 'ZoomIn') {
+        transform.opacity *= p;
+        const z = 0.5 + 0.5 * p;
+        transform.scale_x *= z;
+        transform.scale_y *= z;
+      } else if (clip.transition_in.transition_type === 'SlideLeft') {
+        transform.position_x += (1 - p) * -400;
+      }
+    }
+  }
+
+  const framesFromEnd = clip.duration_frames - localFrame;
+  if (clip.transition_out) {
+    const dur = Math.max(1, clip.transition_out.duration_frames);
+    if (framesFromEnd <= dur) {
+      const p = Math.min(1, Math.max(0, framesFromEnd / dur));
+      transitionProgress = [clip.transition_out.transition_type, p];
+      if (
+        clip.transition_out.transition_type === 'FadeOut' ||
+        clip.transition_out.transition_type === 'CrossDissolve' ||
+        clip.transition_out.transition_type === 'BlurTransition'
+      ) {
+        transform.opacity *= p;
+      } else if (clip.transition_out.transition_type === 'ZoomOut') {
+        transform.opacity *= p;
+        const z = 0.5 + 0.5 * p;
+        transform.scale_x *= z;
+        transform.scale_y *= z;
+      } else if (clip.transition_out.transition_type === 'SlideRight') {
+        transform.position_x += (1 - p) * 400;
+      }
+    }
+  }
+
+  const color: ColorGrading = {
+    exposure: evaluateClipPropertyAtFrame(clip, 'color.exposure', localFrame, clip.color.exposure),
+    contrast: evaluateClipPropertyAtFrame(clip, 'color.contrast', localFrame, clip.color.contrast),
+    highlights: evaluateClipPropertyAtFrame(
+      clip,
+      'color.highlights',
+      localFrame,
+      clip.color.highlights
+    ),
+    shadows: evaluateClipPropertyAtFrame(clip, 'color.shadows', localFrame, clip.color.shadows),
+    whites: clip.color.whites,
+    blacks: clip.color.blacks,
+    temperature: evaluateClipPropertyAtFrame(
+      clip,
+      'color.temperature',
+      localFrame,
+      clip.color.temperature
+    ),
+    tint: evaluateClipPropertyAtFrame(clip, 'color.tint', localFrame, clip.color.tint),
+    saturation: evaluateClipPropertyAtFrame(
+      clip,
+      'color.saturation',
+      localFrame,
+      clip.color.saturation
+    ),
+    hue: evaluateClipPropertyAtFrame(clip, 'color.hue', localFrame, clip.color.hue),
+    vignette: evaluateClipPropertyAtFrame(clip, 'color.vignette', localFrame, clip.color.vignette),
+    lut_path: clip.color.lut_path,
+  };
+
+  let audioLinearGain = 0;
+  if (!clip.audio.muted) {
+    const db = evaluateClipPropertyAtFrame(
+      clip,
+      'audio.volume_db',
+      localFrame,
+      clip.audio.volume_db + clip.audio.gain_db
+    );
+    audioLinearGain = Math.pow(10, db / 20);
+    if (clip.audio.fade_in_frames > 0 && localFrame < clip.audio.fade_in_frames) {
+      audioLinearGain *= Math.min(1, Math.max(0, localFrame / clip.audio.fade_in_frames));
+    }
+    if (clip.audio.fade_out_frames > 0 && framesFromEnd <= clip.audio.fade_out_frames) {
+      audioLinearGain *= Math.min(1, Math.max(0, framesFromEnd / clip.audio.fade_out_frames));
+    }
+    audioLinearGain = Math.min(4, Math.max(0, audioLinearGain));
+  }
+
+  const audioPan = evaluateClipPropertyAtFrame(clip, 'audio.pan', localFrame, clip.audio.pan);
+
+  return {
+    clip_id: clip.id,
+    local_frame: localFrame,
+    source_frame: sourceFrame,
+    transform,
+    crop: clip.crop,
+    color,
+    audio_linear_gain: audioLinearGain,
+    audio_pan: audioPan,
+    transition_progress: transitionProgress,
   };
 }

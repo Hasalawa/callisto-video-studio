@@ -104,8 +104,21 @@ interface ProjectState {
   deleteSelectedClip: () => void;
   duplicateSelectedClip: () => void;
   addEffectToSelectedClip: (effectType: string, name: string) => void;
+  updateEffectIntensityOnSelectedClip: (effectId: string, intensity: number) => void;
   toggleEffectOnSelectedClip: (effectId: string) => void;
   removeEffectFromSelectedClip: (effectId: string) => void;
+  upsertKeyframeOnSelectedClip: (
+    property: string,
+    frameOffset: number,
+    value: number,
+    interpolation?: string
+  ) => void;
+  removeKeyframeFromSelectedClip: (keyframeId: string) => void;
+  setTransitionOnSelectedClip: (
+    edge: 'in' | 'out',
+    transitionType: string | null,
+    durationFrames: number
+  ) => void;
   undo: () => void;
   redo: () => void;
   updatePreferences: (prefs: UserPreferences) => Promise<void>;
@@ -867,9 +880,19 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           name,
           enabled: true,
           intensity: 50,
+          parameters: { amount: 50 },
         };
         return { ...clip, effects: [...clip.effects, nextEffect] };
       });
+    },
+
+    updateEffectIntensityOnSelectedClip: (effectId, intensity) => {
+      get().updateSelectedClip((clip) => ({
+        ...clip,
+        effects: clip.effects.map((fx) =>
+          fx.id === effectId ? { ...fx, intensity: Math.min(100, Math.max(0, intensity)) } : fx
+        ),
+      }));
     },
 
     toggleEffectOnSelectedClip: (effectId) => {
@@ -886,6 +909,59 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         ...clip,
         effects: clip.effects.filter((fx) => fx.id !== effectId),
       }));
+    },
+
+    upsertKeyframeOnSelectedClip: (
+      property,
+      frameOffset,
+      value,
+      interpolation = 'Bezier'
+    ) => {
+      get().updateSelectedClip((clip) => {
+        const clampedOffset = Math.min(clip.duration_frames, Math.max(0, Math.round(frameOffset)));
+        const existingIdx = clip.keyframes.findIndex(
+          (k) => k.property === property && k.frame_offset === clampedOffset
+        );
+        const nextKeyframes = [...clip.keyframes];
+        if (existingIdx >= 0) {
+          nextKeyframes[existingIdx] = {
+            ...nextKeyframes[existingIdx],
+            value,
+            interpolation,
+          };
+        } else {
+          nextKeyframes.push({
+            id: `kf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            property,
+            frame_offset: clampedOffset,
+            value,
+            interpolation,
+          });
+        }
+        nextKeyframes.sort((a, b) => a.frame_offset - b.frame_offset);
+        return { ...clip, keyframes: nextKeyframes };
+      });
+    },
+
+    removeKeyframeFromSelectedClip: (keyframeId) => {
+      get().updateSelectedClip((clip) => ({
+        ...clip,
+        keyframes: clip.keyframes.filter((k) => k.id !== keyframeId),
+      }));
+    },
+
+    setTransitionOnSelectedClip: (edge, transitionType, durationFrames) => {
+      get().updateSelectedClip((clip) => {
+        const spec = transitionType
+          ? {
+              transition_type: transitionType,
+              duration_frames: Math.max(5, Math.round(durationFrames)),
+            }
+          : null;
+        return edge === 'in'
+          ? { ...clip, transition_in: spec }
+          : { ...clip, transition_out: spec };
+      });
     },
 
     undo: () => {
