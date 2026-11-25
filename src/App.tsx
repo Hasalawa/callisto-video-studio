@@ -19,6 +19,10 @@ export const App: React.FC = () => {
   const undo = useProjectStore((s) => s.undo);
   const redo = useProjectStore((s) => s.redo);
   const deleteSelectedClip = useProjectStore((s) => s.deleteSelectedClip);
+  const rippleDeleteClip = useProjectStore((s) => s.rippleDeleteClip);
+  const copySelectedClip = useProjectStore((s) => s.copySelectedClip);
+  const pasteClipboardClip = useProjectStore((s) => s.pasteClipboardClip);
+  const addMarkerAtFrame = useProjectStore((s) => s.addMarkerAtFrame);
   const splitClipAtFrame = useProjectStore((s) => s.splitClipAtFrame);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
   const project = useProjectStore((s) => s.project);
@@ -95,6 +99,21 @@ export const App: React.FC = () => {
         redo();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        copySelectedClip();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        pasteClipboardClip(playheadFrame);
+        return;
+      }
+      if (e.shiftKey && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        rippleDeleteClip();
+        return;
+      }
 
       switch (e.key) {
         case ' ':
@@ -133,6 +152,10 @@ export const App: React.FC = () => {
         case 'N':
           toggleSnap();
           break;
+        case 'm':
+        case 'M':
+          addMarkerAtFrame(playheadFrame, `Marker @ ${playheadFrame}f`);
+          break;
         case 's':
         case 'S':
           if (selectedClipId) {
@@ -163,6 +186,10 @@ export const App: React.FC = () => {
     splitClipAtFrame,
     playheadFrame,
     deleteSelectedClip,
+    rippleDeleteClip,
+    copySelectedClip,
+    pasteClipboardClip,
+    addMarkerAtFrame,
   ]);
 
   // Draggable panel dividers handler

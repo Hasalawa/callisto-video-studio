@@ -1,12 +1,30 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
-import { framesToTimecode } from '../types/callisto';
+import { buildInitialProjectDocument } from '../services/ipc';
+import { computeMagneticSnapFrame, framesToTimecode } from '../types/callisto';
 import { useProjectStore } from '../store/useProjectStore';
 import { useWorkspaceStore } from '../store/useWorkspaceStore';
 
-describe('Callisto Video Studio — Phase 1 Foundation Verification Suite', () => {
+describe('Callisto Video Studio — Phase 1-3 Verification Suite', () => {
   beforeEach(() => {
+    const cleanProject = buildInitialProjectDocument({
+      name: 'Callisto Studio Production',
+      width: 1920,
+      height: 1080,
+      fps_num: 30,
+      fps_den: 1,
+      aspect_num: 16,
+      aspect_den: 9,
+    });
+    useProjectStore.setState({
+      project: cleanProject,
+      selectedClipId: cleanProject.sequences[0]?.tracks[2]?.clips[0]?.id ?? null,
+      secondarySelectedClipId: null,
+      selectedTrackId: cleanProject.sequences[0]?.tracks[2]?.id ?? null,
+      undoStack: [],
+      redoStack: [],
+    });
     useWorkspaceStore.setState({
       playheadFrame: 0,
       isPlaying: false,
@@ -202,5 +220,77 @@ describe('Callisto Video Studio — Phase 1 Foundation Verification Suite', () =
         screen.getByText('Source Monitor: Callisto_Studio_Reel_1080p.mp4')
       ).toBeInTheDocument();
     });
+  });
+
+  it('executes Phase 3 timeline calculations: magnetic snapping, frame-accurate trim, move, slip, roll edit, ripple delete, markers, and clip grouping with undo/redo', async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(useProjectStore.getState().systemCapabilities).not.toBeNull();
+    });
+
+    const videoTrackId = useProjectStore.getState().project.sequences[0].tracks[2].id;
+    const firstClip = useProjectStore.getState().project.sequences[0].tracks[2].clips[0];
+    expect(firstClip.start_frame).toBe(0);
+    expect(firstClip.duration_frames).toBe(300);
+
+    // 1. Frame-accurate Trim: trim firstClip to start at frame 20, duration 180 (ends at 200)
+    await useProjectStore.getState().trimClipBounds(firstClip.id, 20, 180);
+    let updatedFirst = useProjectStore.getState().project.sequences[0].tracks[2].clips[0];
+    expect(updatedFirst.start_frame).toBe(20);
+    expect(updatedFirst.duration_frames).toBe(180);
+    expect(updatedFirst.source_in_frame).toBe(20);
+    expect(updatedFirst.source_out_frame).toBe(200);
+
+    // 2. Slip edit: shift source in/out by +15 frames without moving clip on timeline
+    await useProjectStore.getState().slipClipSource(firstClip.id, 15);
+    updatedFirst = useProjectStore.getState().project.sequences[0].tracks[2].clips[0];
+    expect(updatedFirst.start_frame).toBe(20);
+    expect(updatedFirst.source_in_frame).toBe(35);
+    expect(updatedFirst.source_out_frame).toBe(215);
+
+    // 3. Add a second clip adjacent at frame 200 (duration 120) and perform a Roll Edit (+25 frames)
+    useProjectStore
+      .getState()
+      .addClipToTrack(videoTrackId, 'Second Cut Shot.mp4', 200, 120, null, null);
+    const secondClip = useProjectStore.getState().project.sequences[0].tracks[2].clips[1];
+    await useProjectStore.getState().rollEditClips(firstClip.id, secondClip.id, 25);
+
+    const tracksAfterRoll = useProjectStore.getState().project.sequences[0].tracks[2].clips;
+    expect(tracksAfterRoll[0].duration_frames).toBe(205);
+    expect(tracksAfterRoll[1].start_frame).toBe(225);
+    expect(tracksAfterRoll[1].duration_frames).toBe(95);
+
+    // 4. Add timeline marker at frame 450 and verify Magnetic Snapping calculations
+    await useProjectStore.getState().addMarkerAtFrame(450, 'Beat Drop');
+    const seq = useProjectStore.getState().project.sequences[0];
+    expect(seq.markers?.length).toBeGreaterThanOrEqual(1);
+
+    const snapToMarker = computeMagneticSnapFrame(seq, 447, 10, 6, null);
+    expect(snapToMarker.did_snap).toBe(true);
+    expect(snapToMarker.snapped_frame).toBe(450);
+
+    const snapToClipEdge = computeMagneticSnapFrame(seq, 223, 10, 6, null);
+    expect(snapToClipEdge.did_snap).toBe(true);
+    expect(snapToClipEdge.snapped_frame).toBe(225);
+
+    // 5. Group firstClip with audio clip and move firstClip -> grouped audio clip shifts in sync
+    const audioClipId = useProjectStore.getState().project.sequences[0].tracks[3].clips[0].id;
+    await useProjectStore.getState().groupSelectedClips([firstClip.id, audioClipId]);
+    await useProjectStore.getState().moveClipToFrame(firstClip.id, null, 50); // delta +30f from 20->50
+    expect(
+      useProjectStore.getState().project.sequences[0].tracks[3].clips[0].start_frame
+    ).toBe(30);
+
+    // 6. Ripple Delete firstClip (duration 205, start 50) -> secondClip shifts left by 205 frames
+    await useProjectStore.getState().rippleDeleteClip(firstClip.id);
+    const remainingVideoClips = useProjectStore.getState().project.sequences[0].tracks[2].clips;
+    expect(remainingVideoClips.length).toBe(1);
+    expect(remainingVideoClips[0].id).toBe(secondClip.id);
+    expect(remainingVideoClips[0].start_frame).toBe(50);
+
+    // 7. Undo restores ripple-deleted clip
+    useProjectStore.getState().undo();
+    expect(useProjectStore.getState().project.sequences[0].tracks[2].clips.length).toBe(2);
   });
 });

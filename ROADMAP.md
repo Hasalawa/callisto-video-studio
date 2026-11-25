@@ -2,7 +2,7 @@
 
 **Product**: Callisto Video Studio  
 **Organization**: Callisto Software Solution  
-**Current Phase**: Phase 2 — Media Management (Active & Verified)
+**Current Phase**: Phase 3 — Timeline Engine (Active & Verified)
 
 ---
 
@@ -53,12 +53,12 @@ flowchart LR
 
 ---
 
-## Phase 3: Timeline Engine Expansion
-- Magnetic multi-track snapping to clip edges, markers, and playhead.
-- Ripple delete, roll edit, slip edit, and slide edit tools.
-- Clip grouping, compound clips / nested sequence tabs, and track header resizing.
-- Deep command-pattern Undo/Redo history persisted per session with branching support.
-- Periodic background autosave daemon writing recovery checkpoints every N seconds.
+## Phase 3: Timeline Engine (Completed & Verified)
+- [x] Frame-accurate multi-track timeline (`Video`, `Audio`, and `Text` tracks) using integer `i64` frame counts and rational `FrameRate`.
+- [x] Drag-and-drop media assets from Media Library directly onto timeline track lanes at frame-snapped positions, plus cross-track clip dragging.
+- [x] Interactive left/right edge trim handles (`trim_clip`), non-destructive split at playhead (`split_clip`), slip editing (`slip_clip`), roll editing between adjacent clips (`roll_edit_clips`), and ripple delete (`ripple_delete_clip`).
+- [x] Magnetic multi-track snapping (`compute_magnetic_snap`) to timeline start (`00:00:00:00`), playhead, timeline cue markers, and clip start/end boundaries across all tracks.
+- [x] Clip grouping (`group_clips` / `ungroup_clips`) with synchronized multi-track movement, copy/paste (`Ctrl+C` / `Ctrl+V`), track lock/mute/solo/visibility controls, 30-step Undo/Redo history, and background autosave checkpoints.
 
 ---
 

@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.3.0] - 2026-11-25 (Phase 3: Timeline Engine Release)
+
+### Added
+- **Frame-Accurate Multi-Track Timeline Engine (`callisto-core::timeline`)**:
+  - `Sequence::compute_magnetic_snap`: Deterministic magnetic snapping to timeline start (`0`), playhead, sequence markers, and all clip start/end edges across tracks.
+  - `Sequence::move_clip`: Intra-track and cross-track clip movement with automatic linked clip group (`group_id`) synchronization and lock enforcement.
+  - `Sequence::trim_clip`, `Sequence::slip_clip`, `Sequence::roll_edit_clips`, and `Sequence::ripple_delete_clip`: Non-destructive frame-accurate trimming, slip editing, dual-clip roll editing, and ripple deletion.
+  - `Sequence::group_clips`, `Sequence::ungroup_clips`, and `Sequence::add_marker`: Linked clip groups and timeline cue markers.
+- **Tauri IPC & Interactive Timeline UI (`src-tauri`, `TimelinePanel.tsx`, `MainToolbar.tsx`)**:
+  - Drag-and-drop media assets directly from `MediaLibraryPanel` onto any unlocked track lane, plus cross-track clip dragging.
+  - Interactive left and right clip trim handles, magnetic snap HUD indicator, timeline ruler markers, frame nudge (`-5f`/`+5f`), slip (`+10f`), Ripple Delete (`Shift+Delete`), Clip Grouping (`Shift+Click`), Copy/Paste (`Ctrl+C`/`Ctrl+V`), Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), and periodic autosave checkpoints.
+
+---
+
 ## [0.2.0] - 2026-11-25 (Phase 2: Media Management Release)
 
 ### Added

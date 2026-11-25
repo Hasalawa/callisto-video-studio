@@ -21,7 +21,9 @@ import { useNotificationStore } from './useNotificationStore';
 interface ProjectState {
   project: ProjectDocument;
   selectedClipId: string | null;
+  secondarySelectedClipId: string | null;
   selectedTrackId: string | null;
+  clipboardClip: Clip | null;
   previewAssetId: string | null;
   activeMediaFolder: string;
   backgroundTasksCount: number;
@@ -64,7 +66,7 @@ interface ProjectState {
   purgeApplicationCache: () => Promise<void>;
   relinkAsset: (assetId: string, newPath: string) => Promise<void>;
   simulateAssetMissing: (assetId: string) => void;
-  selectClip: (clipId: string | null, trackId?: string | null) => void;
+  selectClip: (clipId: string | null, trackId?: string | null, multiSelect?: boolean) => void;
   addTrack: (kind: TrackKind, name?: string) => Promise<void>;
   toggleTrackFlag: (trackId: string, flag: 'locked' | 'muted' | 'solo' | 'visible') => void;
   addClipToTrack: (
@@ -76,6 +78,28 @@ interface ProjectState {
     textContent?: string | null
   ) => void;
   splitClipAtFrame: (clipId: string, splitFrame: number) => Promise<void>;
+  moveClipToFrame: (
+    clipId: string,
+    targetTrackId: string | null,
+    newStartFrame: number
+  ) => Promise<void>;
+  trimClipBounds: (
+    clipId: string,
+    newStartFrame: number,
+    newDurationFrames: number
+  ) => Promise<void>;
+  slipClipSource: (clipId: string, deltaFrames: number) => Promise<void>;
+  rollEditClips: (
+    leftClipId: string,
+    rightClipId: string,
+    deltaFrames: number
+  ) => Promise<void>;
+  rippleDeleteClip: (clipId?: string | null) => Promise<void>;
+  groupSelectedClips: (clipIds?: string[]) => Promise<void>;
+  ungroupSelectedClips: () => Promise<void>;
+  addMarkerAtFrame: (frame: number, label?: string) => Promise<void>;
+  copySelectedClip: () => void;
+  pasteClipboardClip: (playheadFrame: number) => void;
   updateSelectedClip: (updater: (clip: Clip) => Clip) => void;
   deleteSelectedClip: () => void;
   duplicateSelectedClip: () => void;
@@ -106,7 +130,9 @@ export const useProjectStore = create<ProjectState>((set, get) => {
   return {
     project: initialProject,
     selectedClipId: initialProject.sequences[0]?.tracks[2]?.clips[0]?.id ?? null,
+    secondarySelectedClipId: null,
     selectedTrackId: initialProject.sequences[0]?.tracks[2]?.id ?? null,
+    clipboardClip: null,
     previewAssetId: null,
     activeMediaFolder: 'ALL',
     backgroundTasksCount: 0,
@@ -450,9 +476,10 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       });
     },
 
-    selectClip: (clipId, trackId) =>
+    selectClip: (clipId, trackId, multiSelect = false) =>
       set((s) => ({
         selectedClipId: clipId,
+        secondarySelectedClipId: multiSelect ? s.selectedClipId : null,
         selectedTrackId: trackId !== undefined ? trackId : s.selectedTrackId,
       })),
 
@@ -541,6 +568,219 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           .getState()
           .pushNotification('warning', 'Split Clip Notice', String(err));
       }
+    },
+
+    moveClipToFrame: async (clipId, targetTrackId, newStartFrame) => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.moveTimelineClip(
+          get().project,
+          clipId,
+          targetTrackId,
+          newStartFrame
+        );
+        set({
+          project: updated,
+          selectedTrackId: targetTrackId ?? get().selectedTrackId,
+        });
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('warning', 'Move Clip Blocked', String(err));
+      }
+    },
+
+    trimClipBounds: async (clipId, newStartFrame, newDurationFrames) => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.trimTimelineClip(
+          get().project,
+          clipId,
+          newStartFrame,
+          newDurationFrames
+        );
+        set({ project: updated });
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('warning', 'Trim Clip Blocked', String(err));
+      }
+    },
+
+    slipClipSource: async (clipId, deltaFrames) => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.slipTimelineClip(
+          get().project,
+          clipId,
+          deltaFrames
+        );
+        set({ project: updated });
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('warning', 'Slip Edit Notice', String(err));
+      }
+    },
+
+    rollEditClips: async (leftClipId, rightClipId, deltaFrames) => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.rollEditTimelineClips(
+          get().project,
+          leftClipId,
+          rightClipId,
+          deltaFrames
+        );
+        set({ project: updated });
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('warning', 'Roll Edit Notice', String(err));
+      }
+    },
+
+    rippleDeleteClip: async (clipId) => {
+      const targetId = clipId ?? get().selectedClipId;
+      if (!targetId) return;
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.rippleDeleteTimelineClip(get().project, targetId);
+        set({ project: updated, selectedClipId: null });
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'info',
+            'Ripple Delete Applied',
+            'Removed clip and shifted subsequent track clips backward'
+          );
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('warning', 'Ripple Delete Blocked', String(err));
+      }
+    },
+
+    groupSelectedClips: async (explicitIds) => {
+      const { selectedClipId, secondarySelectedClipId, project } = get();
+      const ids =
+        explicitIds ??
+        ([selectedClipId, secondarySelectedClipId].filter(Boolean) as string[]);
+      if (ids.length < 2) {
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'info',
+            'Select 2+ Clips to Group',
+            'Shift+Click a second clip on the timeline to link them into a group'
+          );
+        return;
+      }
+      try {
+        pushUndoState(project);
+        const updated = await CallistoIPC.groupTimelineClips(project, ids);
+        set({ project: updated });
+        useNotificationStore
+          .getState()
+          .pushNotification('success', 'Clips Grouped', `Linked ${ids.length} clips together`);
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Group Clips Error', String(err));
+      }
+    },
+
+    ungroupSelectedClips: async () => {
+      const { project, selectedClipId } = get();
+      if (!selectedClipId) return;
+      const found = project.sequences[0]?.tracks
+        .flatMap((t) => t.clips)
+        .find((c) => c.id === selectedClipId);
+      if (!found?.group_id) return;
+      try {
+        pushUndoState(project);
+        const updated = await CallistoIPC.ungroupTimelineClips(project, found.group_id);
+        set({ project: updated });
+        useNotificationStore
+          .getState()
+          .pushNotification('info', 'Clips Ungrouped', 'Unlinked clip group');
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Ungroup Error', String(err));
+      }
+    },
+
+    addMarkerAtFrame: async (frame, label = 'Timeline Cue') => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.addTimelineMarker(get().project, frame, label);
+        set({ project: updated });
+        useNotificationStore
+          .getState()
+          .pushNotification('info', 'Marker Added', `Added marker '${label}' at frame ${frame}`);
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Marker Error', String(err));
+      }
+    },
+
+    copySelectedClip: () => {
+      const { project, selectedClipId } = get();
+      if (!selectedClipId) return;
+      const found = project.sequences[0]?.tracks
+        .flatMap((t) => t.clips)
+        .find((c) => c.id === selectedClipId);
+      if (!found) return;
+      set({ clipboardClip: structuredClone(found) });
+      useNotificationStore
+        .getState()
+        .pushNotification('info', 'Clip Copied', `Copied '${found.name}' to clipboard`);
+    },
+
+    pasteClipboardClip: (playheadFrame) => {
+      const { project, clipboardClip, selectedTrackId } = get();
+      if (!clipboardClip) return;
+      const seq = project.sequences[0];
+      if (!seq) return;
+      const targetTrack =
+        seq.tracks.find((t) => t.id === selectedTrackId && !t.locked) ??
+        seq.tracks.find((t) => !t.locked);
+      if (!targetTrack) return;
+
+      pushUndoState(project);
+      const pasted: Clip = {
+        ...structuredClone(clipboardClip),
+        id: `clip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        name: `${clipboardClip.name} (Pasted)`,
+        start_frame: Math.max(0, Math.round(playheadFrame)),
+      };
+
+      set({
+        selectedClipId: pasted.id,
+        project: {
+          ...project,
+          metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+          sequences: project.sequences.map((s, idx) =>
+            idx === 0
+              ? {
+                  ...s,
+                  tracks: s.tracks.map((t) =>
+                    t.id === targetTrack.id
+                      ? {
+                          ...t,
+                          clips: [...t.clips, pasted].sort(
+                            (a, b) => a.start_frame - b.start_frame
+                          ),
+                        }
+                      : t
+                  ),
+                }
+              : s
+          ),
+        },
+      });
     },
 
     updateSelectedClip: (updater) => {

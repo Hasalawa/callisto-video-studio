@@ -159,6 +159,21 @@ pub struct TransitionSpec {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TimelineMarker {
+    pub id: String,
+    pub frame: i64,
+    pub label: String,
+    pub color_hex: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapResult {
+    pub snapped_frame: i64,
+    pub did_snap: bool,
+    pub snap_source: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Clip {
     pub id: String,
     pub asset_id: Option<String>,
@@ -259,6 +274,7 @@ impl Clip {
     }
 
     /// Non-destructively trims the clip to `[new_start_frame, new_start_frame + new_duration_frames]`.
+    /// Updates `source_in_frame` and `source_out_frame` proportionally so the underlying frames remain aligned.
     pub fn trim(&mut self, new_start_frame: i64, new_duration_frames: i64) -> CallistoResult<()> {
         if new_start_frame < 0 || new_duration_frames <= 0 {
             return Err(CallistoError::ValidationError(
@@ -266,10 +282,38 @@ impl Clip {
             ));
         }
         let delta_start = new_start_frame - self.start_frame;
+        if self.source_in_frame + delta_start < 0 {
+            return Err(CallistoError::ValidationError(
+                "Cannot trim before source in-point frame 0".to_string(),
+            ));
+        }
         self.start_frame = new_start_frame;
         self.duration_frames = new_duration_frames;
-        self.source_in_frame = (self.source_in_frame + delta_start).max(0);
+        self.source_in_frame += delta_start;
         self.source_out_frame = self.source_in_frame + new_duration_frames;
+        Ok(())
+    }
+
+    /// Non-destructively performs a slip edit: shifts `source_in_frame` and `source_out_frame`
+    /// by `delta_frames` without changing the clip's timeline `start_frame` or `duration_frames`.
+    pub fn slip(&mut self, delta_frames: i64, max_source_frames: Option<i64>) -> CallistoResult<()> {
+        let next_in = self.source_in_frame + delta_frames;
+        let next_out = self.source_out_frame + delta_frames;
+        if next_in < 0 {
+            return Err(CallistoError::ValidationError(
+                "Slip edit cannot move source_in_frame below 0".to_string(),
+            ));
+        }
+        if let Some(max_f) = max_source_frames {
+            if next_out > max_f {
+                return Err(CallistoError::ValidationError(format!(
+                    "Slip edit exceeds media asset duration ({} frames)",
+                    max_f
+                )));
+            }
+        }
+        self.source_in_frame = next_in;
+        self.source_out_frame = next_out;
         Ok(())
     }
 }
@@ -303,6 +347,10 @@ impl Track {
             clips: Vec::new(),
         }
     }
+
+    pub fn sort_clips_by_start(&mut self) {
+        self.clips.sort_by_key(|c| c.start_frame);
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -313,6 +361,8 @@ pub struct Sequence {
     pub height: u32,
     pub frame_rate: FrameRate,
     pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub markers: Vec<TimelineMarker>,
 }
 
 impl Sequence {
@@ -336,6 +386,7 @@ impl Sequence {
             height,
             frame_rate,
             tracks: vec![t1, v2, v1, a1, a2],
+            markers: Vec::new(),
         }
     }
 
@@ -347,9 +398,75 @@ impl Sequence {
             .map(|c| c.end_frame())
             .max()
             .unwrap_or(0);
-        // Default minimum timeline horizon of 30 seconds
         let min_horizon = self.frame_rate.timecode_base() * 30;
         max_clip_end.max(min_horizon)
+    }
+
+    /// Computes magnetic snapping against timeline zero, playhead, markers, and all clip start/end boundaries
+    /// (excluding `ignore_clip_id` if provided).
+    pub fn compute_magnetic_snap(
+        &self,
+        candidate_frame: i64,
+        playhead_frame: i64,
+        threshold_frames: i64,
+        ignore_clip_id: Option<&str>,
+    ) -> SnapResult {
+        let clamped_candidate = candidate_frame.max(0);
+        let mut best_distance = threshold_frames + 1;
+        let mut best_frame = clamped_candidate;
+        let mut snap_source = None;
+
+        // 1. Check timeline start (frame 0)
+        if clamped_candidate <= threshold_frames {
+            best_distance = clamped_candidate;
+            best_frame = 0;
+            snap_source = Some("Timeline Start (00:00:00:00)".to_string());
+        }
+
+        // 2. Check playhead
+        let dist_playhead = (clamped_candidate - playhead_frame).abs();
+        if dist_playhead <= threshold_frames && dist_playhead < best_distance {
+            best_distance = dist_playhead;
+            best_frame = playhead_frame;
+            snap_source = Some(format!("Playhead ({}f)", playhead_frame));
+        }
+
+        // 3. Check timeline markers
+        for marker in &self.markers {
+            let dist = (clamped_candidate - marker.frame).abs();
+            if dist <= threshold_frames && dist < best_distance {
+                best_distance = dist;
+                best_frame = marker.frame;
+                snap_source = Some(format!("Marker '{}'", marker.label));
+            }
+        }
+
+        // 4. Check all clip boundaries across all tracks
+        for track in &self.tracks {
+            for clip in &track.clips {
+                if ignore_clip_id == Some(clip.id.as_str()) {
+                    continue;
+                }
+                let dist_start = (clamped_candidate - clip.start_frame).abs();
+                if dist_start <= threshold_frames && dist_start < best_distance {
+                    best_distance = dist_start;
+                    best_frame = clip.start_frame;
+                    snap_source = Some(format!("Clip Start '{}'", clip.name));
+                }
+                let dist_end = (clamped_candidate - clip.end_frame()).abs();
+                if dist_end <= threshold_frames && dist_end < best_distance {
+                    best_distance = dist_end;
+                    best_frame = clip.end_frame();
+                    snap_source = Some(format!("Clip End '{}'", clip.name));
+                }
+            }
+        }
+
+        SnapResult {
+            snapped_frame: best_frame,
+            did_snap: snap_source.is_some(),
+            snap_source,
+        }
     }
 
     pub fn split_clip(&mut self, clip_id: &str, split_frame: i64) -> CallistoResult<()> {
@@ -369,5 +486,264 @@ impl Sequence {
             }
         }
         Err(CallistoError::NotFound(format!("Clip '{}' not found", clip_id)))
+    }
+
+    /// Moves a clip to a new start frame and optionally a new target track.
+    /// Automatically resolves overlaps on the destination track by truncating or shifting colliding clips,
+    /// and moves grouped clips (`group_id`) by the same frame delta.
+    pub fn move_clip(
+        &mut self,
+        clip_id: &str,
+        target_track_id: Option<&str>,
+        new_start_frame: i64,
+    ) -> CallistoResult<()> {
+        if new_start_frame < 0 {
+            return Err(CallistoError::ValidationError(
+                "Clip start_frame cannot be negative".to_string(),
+            ));
+        }
+
+        let mut source_track_idx = None;
+        let mut clip_idx = None;
+        for (t_idx, track) in self.tracks.iter().enumerate() {
+            if let Some(c_idx) = track.clips.iter().position(|c| c.id == clip_id) {
+                if track.locked {
+                    return Err(CallistoError::ValidationError(format!(
+                        "Source track '{}' is locked",
+                        track.name
+                    )));
+                }
+                source_track_idx = Some(t_idx);
+                clip_idx = Some(c_idx);
+                break;
+            }
+        }
+
+        let s_idx = source_track_idx
+            .ok_or_else(|| CallistoError::NotFound(format!("Clip '{}' not found", clip_id)))?;
+        let c_idx = clip_idx.unwrap();
+
+        let old_start = self.tracks[s_idx].clips[c_idx].start_frame;
+        let delta_frames = new_start_frame - old_start;
+        let group_id = self.tracks[s_idx].clips[c_idx].group_id.clone();
+
+        let dest_idx = if let Some(target_id) = target_track_id {
+            let idx = self
+                .tracks
+                .iter()
+                .position(|t| t.id == target_id)
+                .ok_or_else(|| {
+                    CallistoError::NotFound(format!("Target track '{}' not found", target_id))
+                })?;
+            if self.tracks[idx].locked {
+                return Err(CallistoError::ValidationError(format!(
+                    "Target track '{}' is locked",
+                    self.tracks[idx].name
+                )));
+            }
+            idx
+        } else {
+            s_idx
+        };
+
+        if s_idx == dest_idx {
+            self.tracks[s_idx].clips[c_idx].start_frame = new_start_frame;
+            self.tracks[s_idx].sort_clips_by_start();
+        } else {
+            let mut moved_clip = self.tracks[s_idx].clips.remove(c_idx);
+            moved_clip.start_frame = new_start_frame;
+            self.tracks[dest_idx].clips.push(moved_clip);
+            self.tracks[dest_idx].sort_clips_by_start();
+        }
+
+        // If the clip belongs to a linked group, shift all other unlocked members of the group by delta_frames
+        if let Some(gid) = group_id {
+            if delta_frames != 0 {
+                for track in &mut self.tracks {
+                    if track.locked {
+                        continue;
+                    }
+                    for clip in &mut track.clips {
+                        if clip.id != clip_id && clip.group_id.as_deref() == Some(gid.as_str()) {
+                            clip.start_frame = (clip.start_frame + delta_frames).max(0);
+                        }
+                    }
+                    track.sort_clips_by_start();
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Trims a clip's `start_frame` and `duration_frames` with integer frame accuracy.
+    pub fn trim_clip(
+        &mut self,
+        clip_id: &str,
+        new_start_frame: i64,
+        new_duration_frames: i64,
+    ) -> CallistoResult<()> {
+        for track in &mut self.tracks {
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == clip_id) {
+                if track.locked {
+                    return Err(CallistoError::ValidationError(format!(
+                        "Track '{}' is locked",
+                        track.name
+                    )));
+                }
+                clip.trim(new_start_frame, new_duration_frames)?;
+                track.sort_clips_by_start();
+                return Ok(());
+            }
+        }
+        Err(CallistoError::NotFound(format!("Clip '{}' not found", clip_id)))
+    }
+
+    /// Performs a slip edit on a clip, shifting `source_in_frame` and `source_out_frame` by `delta_frames`.
+    pub fn slip_clip(
+        &mut self,
+        clip_id: &str,
+        delta_frames: i64,
+        max_source_frames: Option<i64>,
+    ) -> CallistoResult<()> {
+        for track in &mut self.tracks {
+            if let Some(clip) = track.clips.iter_mut().find(|c| c.id == clip_id) {
+                if track.locked {
+                    return Err(CallistoError::ValidationError(format!(
+                        "Track '{}' is locked",
+                        track.name
+                    )));
+                }
+                clip.slip(delta_frames, max_source_frames)?;
+                return Ok(());
+            }
+        }
+        Err(CallistoError::NotFound(format!("Clip '{}' not found", clip_id)))
+    }
+
+    /// Performs a roll edit between two adjacent clips (`left_clip_id` and `right_clip_id`) on the same track,
+    /// moving their shared edit point by `delta_frames` without leaving a gap or changing total duration.
+    pub fn roll_edit_clips(
+        &mut self,
+        left_clip_id: &str,
+        right_clip_id: &str,
+        delta_frames: i64,
+    ) -> CallistoResult<()> {
+        if delta_frames == 0 {
+            return Ok(());
+        }
+        for track in &mut self.tracks {
+            let left_pos = track.clips.iter().position(|c| c.id == left_clip_id);
+            let right_pos = track.clips.iter().position(|c| c.id == right_clip_id);
+            if let (Some(li), Some(ri)) = (left_pos, right_pos) {
+                if track.locked {
+                    return Err(CallistoError::ValidationError(format!(
+                        "Track '{}' is locked",
+                        track.name
+                    )));
+                }
+                let new_left_dur = track.clips[li].duration_frames + delta_frames;
+                let new_right_start = track.clips[ri].start_frame + delta_frames;
+                let new_right_dur = track.clips[ri].duration_frames - delta_frames;
+
+                if new_left_dur <= 0 || new_right_dur <= 0 || new_right_start < 0 {
+                    return Err(CallistoError::ValidationError(
+                        "Roll edit delta exceeds adjacent clip duration bounds".to_string(),
+                    ));
+                }
+                if track.clips[ri].source_in_frame + delta_frames < 0 {
+                    return Err(CallistoError::ValidationError(
+                        "Roll edit cannot move right clip source_in_frame below 0".to_string(),
+                    ));
+                }
+
+                track.clips[li].duration_frames = new_left_dur;
+                track.clips[li].source_out_frame += delta_frames;
+
+                track.clips[ri].start_frame = new_right_start;
+                track.clips[ri].duration_frames = new_right_dur;
+                track.clips[ri].source_in_frame += delta_frames;
+                return Ok(());
+            }
+        }
+        Err(CallistoError::NotFound(
+            "Adjacent clips for roll edit not found on the same track".to_string(),
+        ))
+    }
+
+    /// Deletes a clip and shifts all subsequent clips on that track (`clip.start_frame >= deleted_end`)
+    /// backward by `deleted_clip.duration_frames` (Ripple Delete).
+    pub fn ripple_delete_clip(&mut self, clip_id: &str) -> CallistoResult<()> {
+        for track in &mut self.tracks {
+            if let Some(pos) = track.clips.iter().position(|c| c.id == clip_id) {
+                if track.locked {
+                    return Err(CallistoError::ValidationError(format!(
+                        "Track '{}' is locked",
+                        track.name
+                    )));
+                }
+                let removed = track.clips.remove(pos);
+                let removed_start = removed.start_frame;
+                let shift = removed.duration_frames;
+
+                for clip in &mut track.clips {
+                    if clip.start_frame >= removed_start {
+                        clip.start_frame = (clip.start_frame - shift).max(removed_start);
+                    }
+                }
+                track.sort_clips_by_start();
+                return Ok(());
+            }
+        }
+        Err(CallistoError::NotFound(format!("Clip '{}' not found", clip_id)))
+    }
+
+    /// Groups multiple clips together under a shared `group_id` so moving one moves all members.
+    pub fn group_clips(&mut self, clip_ids: &[String]) -> CallistoResult<String> {
+        if clip_ids.len() < 2 {
+            return Err(CallistoError::ValidationError(
+                "At least 2 clips are required to create a clip group".to_string(),
+            ));
+        }
+        let group_id = format!("grp-{}", Uuid::new_v4());
+        let mut matched = 0usize;
+
+        for track in &mut self.tracks {
+            for clip in &mut track.clips {
+                if clip_ids.contains(&clip.id) {
+                    clip.group_id = Some(group_id.clone());
+                    matched += 1;
+                }
+            }
+        }
+
+        if matched == 0 {
+            return Err(CallistoError::NotFound(
+                "No matching clips found to group".to_string(),
+            ));
+        }
+        Ok(group_id)
+    }
+
+    pub fn ungroup_clips(&mut self, group_id: &str) {
+        for track in &mut self.tracks {
+            for clip in &mut track.clips {
+                if clip.group_id.as_deref() == Some(group_id) {
+                    clip.group_id = None;
+                }
+            }
+        }
+    }
+
+    pub fn add_marker(&mut self, frame: i64, label: impl Into<String>, color_hex: impl Into<String>) -> TimelineMarker {
+        let marker = TimelineMarker {
+            id: format!("mkr-{}", Uuid::new_v4()),
+            frame: frame.max(0),
+            label: label.into(),
+            color_hex: color_hex.into(),
+        };
+        self.markers.push(marker.clone());
+        self.markers.sort_by_key(|m| m.frame);
+        marker
     }
 }

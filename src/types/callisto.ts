@@ -137,6 +137,19 @@ export interface TransitionSpec {
   duration_frames: number;
 }
 
+export interface TimelineMarker {
+  id: string;
+  frame: number;
+  label: string;
+  color_hex: string;
+}
+
+export interface SnapResult {
+  snapped_frame: number;
+  did_snap: boolean;
+  snap_source: string | null;
+}
+
 export interface Clip {
   id: string;
   asset_id: string | null;
@@ -180,6 +193,7 @@ export interface Sequence {
   height: number;
   frame_rate: FrameRate;
   tracks: Track[];
+  markers?: TimelineMarker[];
 }
 
 export interface ProjectMetadata {
@@ -330,4 +344,68 @@ export function formatFpsLabel(rate: FrameRate): string {
     return `${rate.num} FPS`;
   }
   return `${(rate.num / rate.den).toFixed(3)} FPS`;
+}
+
+/**
+ * Pure frame-accurate magnetic snap calculation across timeline start (0), playhead,
+ * sequence markers, and all clip start/end edges.
+ */
+export function computeMagneticSnapFrame(
+  sequence: Sequence,
+  candidateFrame: number,
+  playheadFrame: number,
+  thresholdFrames = 6,
+  ignoreClipId?: string | null
+): SnapResult {
+  const clamped = Math.max(0, Math.round(candidateFrame));
+  let bestDistance = thresholdFrames + 1;
+  let bestFrame = clamped;
+  let snapSource: string | null = null;
+
+  if (clamped <= thresholdFrames) {
+    bestDistance = clamped;
+    bestFrame = 0;
+    snapSource = 'Timeline Start (0f)';
+  }
+
+  const distPlayhead = Math.abs(clamped - playheadFrame);
+  if (distPlayhead <= thresholdFrames && distPlayhead < bestDistance) {
+    bestDistance = distPlayhead;
+    bestFrame = playheadFrame;
+    snapSource = `Playhead (${playheadFrame}f)`;
+  }
+
+  for (const m of sequence.markers ?? []) {
+    const dist = Math.abs(clamped - m.frame);
+    if (dist <= thresholdFrames && dist < bestDistance) {
+      bestDistance = dist;
+      bestFrame = m.frame;
+      snapSource = `Marker '${m.label}'`;
+    }
+  }
+
+  for (const track of sequence.tracks) {
+    for (const clip of track.clips) {
+      if (ignoreClipId && clip.id === ignoreClipId) continue;
+      const distStart = Math.abs(clamped - clip.start_frame);
+      if (distStart <= thresholdFrames && distStart < bestDistance) {
+        bestDistance = distStart;
+        bestFrame = clip.start_frame;
+        snapSource = `Clip Start '${clip.name}'`;
+      }
+      const clipEnd = clip.start_frame + clip.duration_frames;
+      const distEnd = Math.abs(clamped - clipEnd);
+      if (distEnd <= thresholdFrames && distEnd < bestDistance) {
+        bestDistance = distEnd;
+        bestFrame = clipEnd;
+        snapSource = `Clip End '${clip.name}'`;
+      }
+    }
+  }
+
+  return {
+    snapped_frame: bestFrame,
+    did_snap: snapSource !== null,
+    snap_source: snapSource,
+  };
 }

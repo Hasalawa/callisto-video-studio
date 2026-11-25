@@ -14,6 +14,9 @@ import {
   ZoomOut,
   Copy,
   Trash2,
+  CornerUpLeft,
+  Link,
+  Flag,
 } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/useWorkspaceStore';
 import { useProjectStore } from '../../store/useProjectStore';
@@ -47,6 +50,9 @@ export const MainToolbar: React.FC = () => {
   const splitClipAtFrame = useProjectStore((s) => s.splitClipAtFrame);
   const duplicateSelectedClip = useProjectStore((s) => s.duplicateSelectedClip);
   const deleteSelectedClip = useProjectStore((s) => s.deleteSelectedClip);
+  const rippleDeleteClip = useProjectStore((s) => s.rippleDeleteClip);
+  const groupSelectedClips = useProjectStore((s) => s.groupSelectedClips);
+  const addMarkerAtFrame = useProjectStore((s) => s.addMarkerAtFrame);
   const addClipToTrack = useProjectStore((s) => s.addClipToTrack);
 
   const handleQuickAddTitle = () => {
@@ -154,6 +160,36 @@ export const MainToolbar: React.FC = () => {
           className="p-1.5 rounded text-callisto-muted hover:text-rose-400 hover:bg-callisto-elevated disabled:opacity-40"
         >
           <Trash2 className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => rippleDeleteClip()}
+          disabled={!selectedClipId}
+          title="Ripple Delete Selected Clip & Shift Track (Shift+Delete)"
+          className="px-2 py-1 rounded bg-callisto-elevated hover:bg-rose-500/20 text-rose-300 flex items-center gap-1 disabled:opacity-40"
+        >
+          <CornerUpLeft className="w-3.5 h-3.5" />
+          <span>Ripple Delete</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => groupSelectedClips()}
+          disabled={!selectedClipId}
+          title="Group Selected Clips (Shift+Click 2+ clips)"
+          className="p-1.5 rounded text-callisto-muted hover:text-violet-300 hover:bg-callisto-elevated disabled:opacity-40"
+        >
+          <Link className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => addMarkerAtFrame(playheadFrame, `Marker @ ${playheadFrame}f`)}
+          title="Add Timeline Marker at Playhead (M)"
+          className="p-1.5 rounded text-amber-400 hover:bg-callisto-elevated"
+        >
+          <Flag className="w-3.5 h-3.5" />
         </button>
       </div>
 

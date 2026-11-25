@@ -259,12 +259,17 @@ export const MediaLibraryPanel: React.FC = () => {
             return (
               <div
                 key={asset.id}
+                draggable={!asset.is_missing}
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('application/x-callisto-asset-id', asset.id);
+                  e.dataTransfer.effectAllowed = 'copy';
+                }}
                 className={`p-2.5 rounded-md border transition-colors ${
                   asset.is_missing
                     ? 'bg-rose-950/20 border-rose-500/40'
                     : isPreviewing
                       ? 'bg-callisto-elevated border-callisto-accent'
-                      : 'bg-callisto-surface border-callisto-border hover:border-callisto-accent/50'
+                      : 'bg-callisto-surface border-callisto-border hover:border-callisto-accent/50 cursor-grab active:cursor-grabbing'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">

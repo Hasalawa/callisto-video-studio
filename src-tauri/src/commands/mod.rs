@@ -619,6 +619,122 @@ pub fn split_timeline_clip(
 }
 
 #[tauri::command]
+pub fn move_timeline_clip(
+    mut project: ProjectDocument,
+    clip_id: String,
+    target_track_id: Option<String>,
+    new_start_frame: i64,
+) -> Result<ProjectDocument, String> {
+    project
+        .active_sequence_mut()
+        .move_clip(&clip_id, target_track_id.as_deref(), new_start_frame)
+        .map_err(|e| e.to_string())?;
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn trim_timeline_clip(
+    mut project: ProjectDocument,
+    clip_id: String,
+    new_start_frame: i64,
+    new_duration_frames: i64,
+) -> Result<ProjectDocument, String> {
+    project
+        .active_sequence_mut()
+        .trim_clip(&clip_id, new_start_frame, new_duration_frames)
+        .map_err(|e| e.to_string())?;
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn slip_timeline_clip(
+    mut project: ProjectDocument,
+    clip_id: String,
+    delta_frames: i64,
+) -> Result<ProjectDocument, String> {
+    project
+        .active_sequence_mut()
+        .slip_clip(&clip_id, delta_frames, None)
+        .map_err(|e| e.to_string())?;
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn roll_edit_timeline_clips(
+    mut project: ProjectDocument,
+    left_clip_id: String,
+    right_clip_id: String,
+    delta_frames: i64,
+) -> Result<ProjectDocument, String> {
+    project
+        .active_sequence_mut()
+        .roll_edit_clips(&left_clip_id, &right_clip_id, delta_frames)
+        .map_err(|e| e.to_string())?;
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn ripple_delete_timeline_clip(
+    mut project: ProjectDocument,
+    clip_id: String,
+) -> Result<ProjectDocument, String> {
+    project
+        .active_sequence_mut()
+        .ripple_delete_clip(&clip_id)
+        .map_err(|e| e.to_string())?;
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn group_timeline_clips(
+    mut project: ProjectDocument,
+    clip_ids: Vec<String>,
+) -> Result<ProjectDocument, String> {
+    project
+        .active_sequence_mut()
+        .group_clips(&clip_ids)
+        .map_err(|e| e.to_string())?;
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn ungroup_timeline_clips(
+    mut project: ProjectDocument,
+    group_id: String,
+) -> Result<ProjectDocument, String> {
+    project.active_sequence_mut().ungroup_clips(&group_id);
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn add_timeline_marker(
+    mut project: ProjectDocument,
+    frame: i64,
+    label: String,
+    color_hex: Option<String>,
+) -> Result<ProjectDocument, String> {
+    let color = color_hex.unwrap_or_else(|| "#f59e0b".to_string());
+    project.active_sequence_mut().add_marker(frame, label, color);
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
 pub fn get_user_preferences(state: State<'_, AppState>) -> Result<UserPreferences, String> {
     state.db.get_user_preferences().map_err(|e| e.to_string())
 }

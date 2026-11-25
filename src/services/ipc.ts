@@ -721,6 +721,323 @@ export const CallistoIPC = {
     };
   },
 
+  async moveTimelineClip(
+    project: ProjectDocument,
+    clipId: string,
+    targetTrackId: string | null,
+    newStartFrame: number
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('move_timeline_clip', {
+        project,
+        clipId,
+        targetTrackId,
+        newStartFrame,
+      });
+    }
+    const clampedStart = Math.max(0, Math.round(newStartFrame));
+    const seq = project.sequences[0];
+    let foundClip: Clip | null = null;
+    let sourceTrackId: string | null = null;
+
+    for (const t of seq.tracks) {
+      const c = t.clips.find((item) => item.id === clipId);
+      if (c) {
+        if (t.locked) throw new Error(`Track '${t.name}' is locked`);
+        foundClip = c;
+        sourceTrackId = t.id;
+        break;
+      }
+    }
+    if (!foundClip || !sourceTrackId) throw new Error(`Clip '${clipId}' not found`);
+
+    const destTrackId = targetTrackId || sourceTrackId;
+    const destTrack = seq.tracks.find((t) => t.id === destTrackId);
+    if (!destTrack) throw new Error(`Target track '${destTrackId}' not found`);
+    if (destTrack.locked) throw new Error(`Target track '${destTrack.name}' is locked`);
+
+    const deltaFrames = clampedStart - foundClip.start_frame;
+    const groupId = foundClip.group_id;
+
+    const nextTracks = seq.tracks.map((track) => {
+      let clips = track.clips.filter((c) => c.id !== clipId);
+      if (track.id === destTrackId) {
+        clips = [...clips, { ...foundClip!, start_frame: clampedStart }];
+      }
+      if (groupId && deltaFrames !== 0 && !track.locked) {
+        clips = clips.map((c) =>
+          c.id !== clipId && c.group_id === groupId
+            ? { ...c, start_frame: Math.max(0, c.start_frame + deltaFrames) }
+            : c
+        );
+      }
+      return {
+        ...track,
+        clips: [...clips].sort((a, b) => a.start_frame - b.start_frame),
+      };
+    });
+
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: project.sequences.map((s, i) => (i === 0 ? { ...s, tracks: nextTracks } : s)),
+    };
+  },
+
+  async trimTimelineClip(
+    project: ProjectDocument,
+    clipId: string,
+    newStartFrame: number,
+    newDurationFrames: number
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('trim_timeline_clip', {
+        project,
+        clipId,
+        newStartFrame,
+        newDurationFrames,
+      });
+    }
+    const clampedStart = Math.max(0, Math.round(newStartFrame));
+    const clampedDur = Math.max(1, Math.round(newDurationFrames));
+
+    const nextSequences = project.sequences.map((seq) => ({
+      ...seq,
+      tracks: seq.tracks.map((track) => {
+        if (!track.clips.some((c) => c.id === clipId)) return track;
+        if (track.locked) throw new Error(`Track '${track.name}' is locked`);
+        const nextClips = track.clips
+          .map((c) => {
+            if (c.id !== clipId) return c;
+            const deltaStart = clampedStart - c.start_frame;
+            const nextIn = Math.max(0, c.source_in_frame + deltaStart);
+            return {
+              ...c,
+              start_frame: clampedStart,
+              duration_frames: clampedDur,
+              source_in_frame: nextIn,
+              source_out_frame: nextIn + clampedDur,
+            };
+          })
+          .sort((a, b) => a.start_frame - b.start_frame);
+        return { ...track, clips: nextClips };
+      }),
+    }));
+
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: nextSequences,
+    };
+  },
+
+  async slipTimelineClip(
+    project: ProjectDocument,
+    clipId: string,
+    deltaFrames: number
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('slip_timeline_clip', {
+        project,
+        clipId,
+        deltaFrames,
+      });
+    }
+    const nextSequences = project.sequences.map((seq) => ({
+      ...seq,
+      tracks: seq.tracks.map((track) => {
+        if (!track.clips.some((c) => c.id === clipId)) return track;
+        if (track.locked) throw new Error(`Track '${track.name}' is locked`);
+        return {
+          ...track,
+          clips: track.clips.map((c) => {
+            if (c.id !== clipId) return c;
+            const nextIn = Math.max(0, c.source_in_frame + deltaFrames);
+            return {
+              ...c,
+              source_in_frame: nextIn,
+              source_out_frame: nextIn + c.duration_frames,
+            };
+          }),
+        };
+      }),
+    }));
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: nextSequences,
+    };
+  },
+
+  async rollEditTimelineClips(
+    project: ProjectDocument,
+    leftClipId: string,
+    rightClipId: string,
+    deltaFrames: number
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('roll_edit_timeline_clips', {
+        project,
+        leftClipId,
+        rightClipId,
+        deltaFrames,
+      });
+    }
+    const nextSequences = project.sequences.map((seq) => ({
+      ...seq,
+      tracks: seq.tracks.map((track) => {
+        const left = track.clips.find((c) => c.id === leftClipId);
+        const right = track.clips.find((c) => c.id === rightClipId);
+        if (!left || !right) return track;
+        if (track.locked) throw new Error(`Track '${track.name}' is locked`);
+        const newLeftDur = Math.max(1, left.duration_frames + deltaFrames);
+        const actualDelta = newLeftDur - left.duration_frames;
+        const newRightStart = Math.max(0, right.start_frame + actualDelta);
+        const newRightDur = Math.max(1, right.duration_frames - actualDelta);
+        return {
+          ...track,
+          clips: track.clips.map((c) => {
+            if (c.id === leftClipId) {
+              return {
+                ...c,
+                duration_frames: newLeftDur,
+                source_out_frame: c.source_out_frame + actualDelta,
+              };
+            }
+            if (c.id === rightClipId) {
+              return {
+                ...c,
+                start_frame: newRightStart,
+                duration_frames: newRightDur,
+                source_in_frame: Math.max(0, c.source_in_frame + actualDelta),
+              };
+            }
+            return c;
+          }),
+        };
+      }),
+    }));
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: nextSequences,
+    };
+  },
+
+  async rippleDeleteTimelineClip(
+    project: ProjectDocument,
+    clipId: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('ripple_delete_timeline_clip', { project, clipId });
+    }
+    const nextSequences = project.sequences.map((seq) => ({
+      ...seq,
+      tracks: seq.tracks.map((track) => {
+        const target = track.clips.find((c) => c.id === clipId);
+        if (!target) return track;
+        if (track.locked) throw new Error(`Track '${track.name}' is locked`);
+        const shift = target.duration_frames;
+        const removedStart = target.start_frame;
+        const remaining = track.clips
+          .filter((c) => c.id !== clipId)
+          .map((c) =>
+            c.start_frame >= removedStart
+              ? { ...c, start_frame: Math.max(removedStart, c.start_frame - shift) }
+              : c
+          )
+          .sort((a, b) => a.start_frame - b.start_frame);
+        return { ...track, clips: remaining };
+      }),
+    }));
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: nextSequences,
+    };
+  },
+
+  async groupTimelineClips(
+    project: ProjectDocument,
+    clipIds: string[]
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('group_timeline_clips', { project, clipIds });
+    }
+    const groupId = makeId('grp');
+    const nextSequences = project.sequences.map((seq) => ({
+      ...seq,
+      tracks: seq.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((c) =>
+          clipIds.includes(c.id) ? { ...c, group_id: groupId } : c
+        ),
+      })),
+    }));
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: nextSequences,
+    };
+  },
+
+  async ungroupTimelineClips(
+    project: ProjectDocument,
+    groupId: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('ungroup_timeline_clips', { project, groupId });
+    }
+    const nextSequences = project.sequences.map((seq) => ({
+      ...seq,
+      tracks: seq.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((c) =>
+          c.group_id === groupId ? { ...c, group_id: null } : c
+        ),
+      })),
+    }));
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: nextSequences,
+    };
+  },
+
+  async addTimelineMarker(
+    project: ProjectDocument,
+    frame: number,
+    label: string,
+    colorHex = '#f59e0b'
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('add_timeline_marker', {
+        project,
+        frame,
+        label,
+        colorHex,
+      });
+    }
+    const marker = {
+      id: makeId('mkr'),
+      frame: Math.max(0, Math.round(frame)),
+      label,
+      color_hex: colorHex,
+    };
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: project.sequences.map((seq, idx) =>
+        idx === 0
+          ? {
+              ...seq,
+              markers: [...(seq.markers ?? []), marker].sort((a, b) => a.frame - b.frame),
+            }
+          : seq
+      ),
+    };
+  },
+
   async getUserPreferences(): Promise<UserPreferences> {
     if (isTauriRuntime()) {
       return invoke<UserPreferences>('get_user_preferences');

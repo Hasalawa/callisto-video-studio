@@ -22,7 +22,7 @@ pub use service::{BackupInfo, ProjectService};
 pub use time::FrameRate;
 pub use timeline::{
     AudioProperties, Clip, ColorGrading, CropRect, EffectInstance, KeyframePoint, Sequence,
-    TextOverlayStyle, Track, TrackKind, Transform2D, TransitionSpec,
+    SnapResult, TextOverlayStyle, TimelineMarker, Track, TrackKind, Transform2D, TransitionSpec,
 };
 
 #[cfg(test)]
@@ -240,6 +240,84 @@ mod tests {
         assert_eq!(clips[1].duration_frames, 180);
         assert_eq!(clips[1].source_in_frame, 120);
         assert_eq!(clips[1].source_out_frame, 300);
+    }
+
+    #[test]
+    fn test_phase3_timeline_move_trim_ripple_roll_slip_snap_and_grouping() {
+        let mut project =
+            ProjectDocument::new("Phase 3 Timeline Engine", ProjectSettings::default()).unwrap();
+        let seq = project.active_sequence_mut();
+
+        let c1 = Clip::new("Shot A", None, 0, 100, None).unwrap();
+        let c1_id = c1.id.clone();
+        let c2 = Clip::new("Shot B", None, 100, 150, None).unwrap();
+        let c2_id = c2.id.clone();
+        let c3 = Clip::new("Shot C", None, 250, 120, None).unwrap();
+        let c3_id = c3.id.clone();
+
+        seq.tracks[2].clips.push(c1);
+        seq.tracks[2].clips.push(c2);
+        seq.tracks[2].clips.push(c3);
+
+        // 1. Magnetic Snapping calculations
+        seq.add_marker(400, "VFX Cue", "#f59e0b");
+        let snap_to_clip_edge = seq.compute_magnetic_snap(97, 500, 6, None);
+        assert!(snap_to_clip_edge.did_snap);
+        assert_eq!(snap_to_clip_edge.snapped_frame, 100);
+
+        let snap_to_marker = seq.compute_magnetic_snap(404, 0, 6, None);
+        assert!(snap_to_marker.did_snap);
+        assert_eq!(snap_to_marker.snapped_frame, 400);
+
+        let snap_to_playhead = seq.compute_magnetic_snap(518, 520, 6, None);
+        assert!(snap_to_playhead.did_snap);
+        assert_eq!(snap_to_playhead.snapped_frame, 520);
+
+        // 2. Roll Edit between Shot A (0..100) and Shot B (100..250) by +20 frames
+        seq.roll_edit_clips(&c1_id, &c2_id, 20)
+            .expect("roll edit +20 frames");
+        assert_eq!(seq.tracks[2].clips[0].duration_frames, 120);
+        assert_eq!(seq.tracks[2].clips[1].start_frame, 120);
+        assert_eq!(seq.tracks[2].clips[1].duration_frames, 130);
+        assert_eq!(seq.tracks[2].clips[1].source_in_frame, 20);
+
+        // 3. Slip Edit on Shot B by +15 frames (shifts source in/out without changing start/duration)
+        seq.slip_clip(&c2_id, 15, Some(300))
+            .expect("slip clip +15 frames");
+        assert_eq!(seq.tracks[2].clips[1].start_frame, 120);
+        assert_eq!(seq.tracks[2].clips[1].duration_frames, 130);
+        assert_eq!(seq.tracks[2].clips[1].source_in_frame, 35);
+        assert_eq!(seq.tracks[2].clips[1].source_out_frame, 165);
+
+        // 4. Ripple Delete Shot B (duration 130) -> Shot C (start 250) shifts left to 120
+        seq.ripple_delete_clip(&c2_id).expect("ripple delete Shot B");
+        assert_eq!(seq.tracks[2].clips.len(), 2);
+        assert_eq!(seq.tracks[2].clips[1].id, c3_id);
+        assert_eq!(seq.tracks[2].clips[1].start_frame, 120);
+
+        // 5. Clip Grouping & synchronized cross-track movement
+        let audio_clip = Clip::new("Synced Dialogue", None, 120, 120, None).unwrap();
+        let audio_clip_id = audio_clip.id.clone();
+        seq.tracks[3].clips.push(audio_clip);
+
+        let group_id = seq
+            .group_clips(&[c3_id.clone(), audio_clip_id.clone()])
+            .expect("group video and audio clip");
+        assert!(group_id.starts_with("grp-"));
+
+        // Move Shot C from frame 120 to frame 180 (+60f) -> grouped audio clip also shifts to 180
+        seq.move_clip(&c3_id, None, 180)
+            .expect("move grouped clip");
+        assert_eq!(seq.tracks[2].clips[1].start_frame, 180);
+        assert_eq!(seq.tracks[3].clips[0].start_frame, 180);
+
+        // 6. Cross-track move: move Shot A from Video 1 (track 2) to Video 2 Overlay (track 1)
+        let v2_track_id = seq.tracks[1].id.clone();
+        seq.move_clip(&c1_id, Some(&v2_track_id), 30)
+            .expect("move clip across tracks");
+        assert_eq!(seq.tracks[2].clips.len(), 1);
+        assert_eq!(seq.tracks[1].clips.len(), 1);
+        assert_eq!(seq.tracks[1].clips[0].start_frame, 30);
     }
 
     #[test]
