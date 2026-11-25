@@ -11,7 +11,6 @@ version = "0.1.0"
 edition = "2021"
 authors = ["Callisto Software Solution"]
 license = "LicenseRef-Callisto-Proprietary"
-repository = "https://github.com/Hasalawa/callisto-video-studio"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }

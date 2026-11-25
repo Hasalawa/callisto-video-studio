@@ -16,7 +16,8 @@ pub struct SystemCapabilities {
     pub app_version: String,
     pub os_platform: String,
     pub os_arch: String,
-    pub cpu_Threads: usize,
+    #[serde(rename = "cpu_Threads")]
+    pub cpu_threads: usize,
     pub ffmpeg_available: bool,
     pub ffmpeg_version: Option<String>,
     pub hardware_acceleration_status: String,
@@ -96,7 +97,7 @@ pub fn get_system_capabilities(state: State<'_, AppState>) -> Result<SystemCapab
         app_version: CALLISTO_APP_VERSION.to_string(),
         os_platform: std::env::consts::OS.to_string(),
         os_arch: std::env::consts::ARCH.to_string(),
-        cpu_Threads: cpu_threads,
+        cpu_threads,
         ffmpeg_available,
         ffmpeg_version,
         hardware_acceleration_status: hw_status,

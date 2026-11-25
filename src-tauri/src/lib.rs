@@ -56,3 +56,73 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running Callisto Video Studio");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use callisto_core::{Clip, FrameRate, MediaAsset, ProjectDocument, ProjectService, ProjectSettings};
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_app_state_persistence_across_restart() {
+        let dir = tempdir().expect("tempdir");
+        let storage_path = dir.path().join("app_data");
+        let project_file = dir.path().join("Persistence_Verify.cvsproj");
+        let sample_media = dir.path().join("camera_roll.mp4");
+        fs::write(&sample_media, b"non-destructive-sample-video-bytes").unwrap();
+
+        let project_id: String;
+
+        // Session 1: Initialize AppState, create project, import media, split clip, save to disk + SQLite
+        {
+            let state1 = AppState::initialize(storage_path.clone()).expect("init state 1");
+            let mut settings = ProjectSettings::default();
+            settings.width = 2560;
+            settings.height = 1440;
+            settings.frame_rate = FrameRate::FPS_29_97;
+
+            let mut project =
+                ProjectDocument::new("Broadcast Master Edit", settings).expect("new project");
+            project_id = project.metadata.id.clone();
+
+            let asset =
+                MediaAsset::from_path(&sample_media, Some(dir.path()), 30).expect("import asset");
+            project.media_assets.push(asset);
+
+            let clip = Clip::new("Camera Roll 01", None, 0, 240, None).unwrap();
+            let clip_id = clip.id.clone();
+            project.active_sequence_mut().tracks[2].clips.push(clip);
+            project
+                .active_sequence_mut()
+                .split_clip(&clip_id, 90)
+                .expect("split clip");
+
+            ProjectService::save_project_to_file(&mut project, &project_file)
+                .expect("save .cvsproj");
+            state1
+                .db
+                .index_project(&project, &project_file.to_string_lossy())
+                .expect("index in SQLite");
+        }
+
+        // Session 2: Simulate application restart by re-opening AppState from the same directory
+        {
+            let state2 = AppState::initialize(storage_path).expect("init state 2 after restart");
+            let recents = state2.db.list_recent_projects(10).expect("list recents");
+            assert_eq!(recents.len(), 1);
+            assert_eq!(recents[0].id, project_id);
+            assert_eq!(recents[0].name, "Broadcast Master Edit");
+            assert!(recents[0].exists_on_disk);
+
+            let reopened =
+                ProjectService::load_project_from_file(&project_file).expect("reopen .cvsproj");
+            assert_eq!(reopened.metadata.id, project_id);
+            assert_eq!(reopened.settings.width, 2560);
+            assert_eq!(reopened.settings.frame_rate, FrameRate::FPS_29_97);
+            assert_eq!(reopened.media_assets.len(), 1);
+            assert!(!reopened.media_assets[0].is_missing);
+            assert_eq!(reopened.active_sequence().tracks[2].clips.len(), 2);
+        }
+    }
+}
