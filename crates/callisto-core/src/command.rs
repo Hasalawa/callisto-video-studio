@@ -1,6 +1,6 @@
 use crate::error::{CallistoError, CallistoResult};
 use crate::project::ProjectDocument;
-use crate::timeline::{Clip, TextOverlayStyle, Track, TrackKind};
+use crate::timeline::{Clip, TextOverlayStyle, TrackKind};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +12,24 @@ pub enum TimelineCommand {
         track_kind: TrackKind,
         name: Option<String>,
     },
+    DeleteTrack {
+        track_id: String,
+    },
+    RenameTrack {
+        track_id: String,
+        new_name: String,
+    },
+    ReorderTrack {
+        track_id: String,
+        new_index: usize,
+    },
+    SetTrackFlags {
+        track_id: String,
+        locked: Option<bool>,
+        muted: Option<bool>,
+        solo: Option<bool>,
+        visible: Option<bool>,
+    },
     AddClip {
         track_id: String,
         name: String,
@@ -19,6 +37,20 @@ pub enum TimelineCommand {
         start_frame: i64,
         duration_frames: i64,
         text_content: Option<String>,
+    },
+    InsertClipRipple {
+        track_id: String,
+        name: String,
+        asset_id: Option<String>,
+        insert_frame: i64,
+        duration_frames: i64,
+        text_content: Option<String>,
+    },
+    DeleteClip {
+        clip_id: String,
+    },
+    DuplicateClip {
+        clip_id: String,
     },
     SplitClip {
         clip_id: String,
@@ -63,7 +95,16 @@ impl TimelineCommand {
     pub fn description(&self) -> String {
         match self {
             Self::AddTrack { track_kind, .. } => format!("Add {:?} Track", track_kind),
+            Self::DeleteTrack { track_id } => format!("Delete Track '{}'", track_id),
+            Self::RenameTrack { new_name, .. } => format!("Rename Track to '{}'", new_name),
+            Self::ReorderTrack { new_index, .. } => format!("Reorder Track to #{}", new_index + 1),
+            Self::SetTrackFlags { track_id, .. } => format!("Update Track '{}' Flags", track_id),
             Self::AddClip { name, .. } => format!("Add Clip '{}'", name),
+            Self::InsertClipRipple {
+                name, insert_frame, ..
+            } => format!("Insert Clip '{}' @ {}f", name, insert_frame),
+            Self::DeleteClip { .. } => "Delete Clip".to_string(),
+            Self::DuplicateClip { .. } => "Duplicate Clip".to_string(),
             Self::SplitClip { split_frame, .. } => format!("Split Clip @ {}f", split_frame),
             Self::MoveClip { new_start_frame, .. } => format!("Move Clip to {}f", new_start_frame),
             Self::TrimClip {
@@ -84,11 +125,40 @@ impl TimelineCommand {
     pub fn execute(&self, project: &mut ProjectDocument) -> CallistoResult<()> {
         match self {
             Self::AddTrack { track_kind, name } => {
-                let seq = project.active_sequence_mut();
-                let index = seq.tracks.len();
-                let track_name =
-                    name.clone().unwrap_or_else(|| format!("{:?} {}", track_kind, index + 1));
-                seq.tracks.push(Track::new(track_name, *track_kind, index));
+                project
+                    .active_sequence_mut()
+                    .add_track(*track_kind, name.clone());
+            }
+            Self::DeleteTrack { track_id } => {
+                project.active_sequence_mut().delete_track(track_id)?;
+            }
+            Self::RenameTrack { track_id, new_name } => {
+                project
+                    .active_sequence_mut()
+                    .rename_track(track_id, new_name.clone())?;
+            }
+            Self::ReorderTrack {
+                track_id,
+                new_index,
+            } => {
+                project
+                    .active_sequence_mut()
+                    .reorder_track(track_id, *new_index)?;
+            }
+            Self::SetTrackFlags {
+                track_id,
+                locked,
+                muted,
+                solo,
+                visible,
+            } => {
+                project.active_sequence_mut().set_track_flags(
+                    track_id,
+                    *locked,
+                    *muted,
+                    *solo,
+                    *visible,
+                )?;
             }
             Self::AddClip {
                 track_id,
@@ -123,6 +193,37 @@ impl TimelineCommand {
                 }
                 track.clips.push(clip);
                 track.sort_clips_by_start();
+            }
+            Self::InsertClipRipple {
+                track_id,
+                name,
+                asset_id,
+                insert_frame,
+                duration_frames,
+                text_content,
+            } => {
+                let text_style = text_content.as_ref().map(|content| TextOverlayStyle {
+                    content: content.clone(),
+                    ..TextOverlayStyle::default()
+                });
+                let clip = Clip::new(
+                    name.clone(),
+                    asset_id.clone(),
+                    *insert_frame,
+                    *duration_frames,
+                    text_style,
+                )?;
+                project.active_sequence_mut().insert_clip_ripple(
+                    track_id,
+                    clip,
+                    *insert_frame,
+                )?;
+            }
+            Self::DeleteClip { clip_id } => {
+                project.active_sequence_mut().delete_clip(clip_id)?;
+            }
+            Self::DuplicateClip { clip_id } => {
+                project.active_sequence_mut().duplicate_clip(clip_id)?;
             }
             Self::SplitClip {
                 clip_id,

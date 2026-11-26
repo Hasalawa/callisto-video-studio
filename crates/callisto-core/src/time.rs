@@ -103,3 +103,96 @@ impl fmt::Display for FrameRate {
         }
     }
 }
+
+/// Strongly typed non-negative integer frame coordinate on a timeline sequence.
+/// Prevents floating-point rounding drift during long-form multi-track editing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
+pub struct TimelinePosition(pub i64);
+
+impl TimelinePosition {
+    pub const ZERO: TimelinePosition = TimelinePosition(0);
+
+    pub fn new(frame: i64) -> CallistoResult<Self> {
+        if frame < 0 {
+            return Err(CallistoError::ValidationError(format!(
+                "TimelinePosition frame cannot be negative ({})",
+                frame
+            )));
+        }
+        Ok(Self(frame))
+    }
+
+    pub fn clamped(frame: i64) -> Self {
+        Self(frame.max(0))
+    }
+
+    pub fn frame(&self) -> i64 {
+        self.0
+    }
+
+    pub fn offset(&self, delta_frames: i64) -> Self {
+        Self((self.0 + delta_frames).max(0))
+    }
+
+    pub fn to_timecode(&self, rate: FrameRate) -> String {
+        rate.frames_to_timecode(self.0)
+    }
+
+    pub fn from_timecode(tc: &str, rate: FrameRate) -> CallistoResult<Self> {
+        let frames = rate.timecode_to_frames(tc)?;
+        Self::new(frames)
+    }
+}
+
+/// Strongly typed half-open integer frame interval `[start .. start + duration_frames)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeRange {
+    pub start: TimelinePosition,
+    pub duration_frames: i64,
+}
+
+impl TimeRange {
+    pub fn new(start_frame: i64, duration_frames: i64) -> CallistoResult<Self> {
+        let start = TimelinePosition::new(start_frame)?;
+        if duration_frames <= 0 {
+            return Err(CallistoError::ValidationError(format!(
+                "TimeRange duration_frames must be positive ({})",
+                duration_frames
+            )));
+        }
+        Ok(Self {
+            start,
+            duration_frames,
+        })
+    }
+
+    pub fn start_frame(&self) -> i64 {
+        self.start.0
+    }
+
+    pub fn end_frame(&self) -> i64 {
+        self.start.0 + self.duration_frames
+    }
+
+    pub fn end(&self) -> TimelinePosition {
+        TimelinePosition(self.end_frame())
+    }
+
+    pub fn contains_frame(&self, frame: i64) -> bool {
+        frame >= self.start_frame() && frame < self.end_frame()
+    }
+
+    pub fn overlaps(&self, other: &TimeRange) -> bool {
+        self.start_frame() < other.end_frame() && other.start_frame() < self.end_frame()
+    }
+
+    pub fn intersection(&self, other: &TimeRange) -> Option<TimeRange> {
+        let s = self.start_frame().max(other.start_frame());
+        let e = self.end_frame().min(other.end_frame());
+        if e > s {
+            TimeRange::new(s, e - s).ok()
+        } else {
+            None
+        }
+    }
+}

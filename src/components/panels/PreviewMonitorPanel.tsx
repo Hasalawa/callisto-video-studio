@@ -17,6 +17,7 @@ import {
   framesToTimecode,
   PlaybackQuality,
 } from '../../types/callisto';
+import { globalPlaybackSync } from '../../services/playbackEngine';
 
 export const PreviewMonitorPanel: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -55,21 +56,30 @@ export const PreviewMonitorPanel: React.FC = () => {
     ) ?? [300])
   );
 
-  // Playback loop at target rational frame rate
+  // Playback loop synchronized via rational PlaybackSyncController
   useEffect(() => {
     if (!isPlaying) return;
-    const intervalMs = 1000 / fpsFloat;
+    globalPlaybackSync.startAt(
+      useWorkspaceStore.getState().playheadFrame,
+      performance.now()
+    );
+    const intervalMs = Math.max(8, Math.round(1000 / Math.max(1, fpsFloat)));
     const timer = window.setInterval(() => {
-      useWorkspaceStore.setState((state) => {
-        if (state.playheadFrame >= maxTimelineFrame) {
-          return { isPlaying: false, playheadFrame: 0 };
-        }
-        return { playheadFrame: state.playheadFrame + 1 };
-      });
+      const nextFrame = globalPlaybackSync.computeFrameAt(
+        performance.now(),
+        frameRate,
+        maxTimelineFrame,
+        false
+      );
+      if (nextFrame >= maxTimelineFrame) {
+        useWorkspaceStore.setState({ isPlaying: false, playheadFrame: 0 });
+      } else {
+        useWorkspaceStore.setState({ playheadFrame: nextFrame });
+      }
     }, intervalMs);
 
     return () => window.clearInterval(timer);
-  }, [isPlaying, fpsFloat, maxTimelineFrame]);
+  }, [isPlaying, fpsFloat, frameRate, maxTimelineFrame]);
 
   // Real-time non-destructive HTML5 Canvas frame compositor
   useEffect(() => {

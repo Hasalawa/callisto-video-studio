@@ -335,6 +335,37 @@ describe('Callisto Video Studio — Phase 1-3 Verification Suite', () => {
     // 7. Undo restores ripple-deleted clip
     useProjectStore.getState().undo();
     expect(useProjectStore.getState().project.sequences[0].tracks[2].clips.length).toBe(2);
+
+    // 8. Verify Phase 3 Track Rename, Reorder, Delete, and Ripple Insert Editing with Undo/Redo
+    await useProjectStore.getState().addTrack('Video', 'B-Roll Overlay Track');
+    const tracksAfterAdd = useProjectStore.getState().project.sequences[0].tracks;
+    expect(tracksAfterAdd.length).toBe(6);
+    const addedTrackId = tracksAfterAdd[5].id;
+
+    await useProjectStore.getState().renameTrack(addedTrackId, 'Cinema Camera B');
+    expect(
+      useProjectStore
+        .getState()
+        .project.sequences[0].tracks.find((t) => t.id === addedTrackId)?.name
+    ).toBe('Cinema Camera B');
+
+    await useProjectStore.getState().reorderTrack(addedTrackId, 1);
+    expect(useProjectStore.getState().project.sequences[0].tracks[1].id).toBe(addedTrackId);
+
+    await useProjectStore.getState().deleteTrack(addedTrackId);
+    expect(useProjectStore.getState().project.sequences[0].tracks.length).toBe(5);
+
+    // Ripple Insert Edit on Video 1 at frame 100 (duration 40)
+    await useProjectStore
+      .getState()
+      .insertClipRippleAtFrame(videoTrackId, 'Ripple Inserted Cut.mp4', 100, 40, null, null);
+    expect(
+      useProjectStore
+        .getState()
+        .project.sequences[0].tracks[2].clips.some(
+          (c) => c.name === 'Ripple Inserted Cut.mp4' && c.start_frame === 100
+        )
+    ).toBe(true);
   });
 
   it('executes Phase 4 editing features: keyframe interpolation, transitions, effects stack, color LUTs, 3-band audio EQ, and animated titles', async () => {

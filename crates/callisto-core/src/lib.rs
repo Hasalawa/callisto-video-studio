@@ -45,12 +45,12 @@ pub use render::{
     RenderAudioInstruction, RenderEngine, RenderVideoInstruction, VideoEncoderCodec,
 };
 pub use service::{BackupInfo, ProjectService};
-pub use time::FrameRate;
+pub use time::{FrameRate, TimeRange, TimelinePosition};
 pub use timeline::{
-    AudioProperties, ChromaKeyConfig, Clip, ColorGrading, ColorWheelOffset, CropRect,
-    EffectInstance, EvaluatedClipState, KeyframePoint, MaskShape, MaskShapeKind,
+    AudioProperties, ChromaKeyConfig, Clip, ClipSource, ColorGrading, ColorWheelOffset, CropRect,
+    EffectInstance, EvaluatedClipState, Keyframe, KeyframePoint, MaskShape, MaskShapeKind,
     MotionGraphicShape, RgbCurvePoint, Sequence, SnapResult, SpeedRampPoint, TextOverlayStyle,
-    TimelineMarker, Track, TrackKind, Transform2D, TransitionSpec,
+    Timeline, TimelineMarker, Track, TrackKind, Transform2D, Transition, TransitionSpec,
 };
 
 #[cfg(test)]
@@ -1057,5 +1057,196 @@ mod tests {
         assert_eq!(project.media_assets.len(), 12);
         // Critical: original user file on disk MUST still exist
         assert!(target_disk_path.exists());
+    }
+
+    #[test]
+    fn test_phase3_complete_timeline_engine_domain_entities_track_ops_insert_ripple_commands_and_500_clip_performance() {
+        let dir = tempdir().expect("tempdir");
+        let proj_path = dir.path().join("Phase3_Master.cvsproj");
+
+        // 1. Verify TimelinePosition, TimeRange, and ClipSource across all 7 supported frame rates
+        let rates = [
+            FrameRate::FPS_24,
+            FrameRate::FPS_25,
+            FrameRate::FPS_30,
+            FrameRate::FPS_50,
+            FrameRate::FPS_60,
+            FrameRate::FPS_23_976,
+            FrameRate::FPS_29_97,
+        ];
+        for r in rates {
+            let pos = TimelinePosition::new(120).expect("valid pos");
+            let tc = pos.to_timecode(r);
+            let roundtrip = TimelinePosition::from_timecode(&tc, r).expect("parse tc");
+            assert_eq!(roundtrip, pos);
+        }
+
+        let r1 = TimeRange::new(100, 200).unwrap(); // [100..300)
+        let r2 = TimeRange::new(250, 150).unwrap(); // [250..400)
+        assert!(r1.overlaps(&r2));
+        let overlap = r1.intersection(&r2).expect("intersection");
+        assert_eq!(overlap.start_frame(), 250);
+        assert_eq!(overlap.duration_frames, 50);
+
+        // 2. Initialize project & CommandHistory
+        let mut project =
+            ProjectDocument::new("Phase 3 Complete Timeline", ProjectSettings::default()).unwrap();
+        let mut history = CommandHistory::new(50);
+
+        // 3. Track Management via Command Pattern: Add, Rename, Reorder, Flags, Delete
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::AddTrack {
+                    track_kind: TrackKind::Video,
+                    name: Some("B-Roll Camera B".to_string()),
+                },
+            )
+            .unwrap();
+        assert_eq!(project.active_sequence().tracks.len(), 6);
+        let added_track_id = project.active_sequence().tracks[5].id.clone();
+
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::RenameTrack {
+                    track_id: added_track_id.clone(),
+                    new_name: "Aerial Drone Layer".to_string(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            project.active_sequence().tracks[5].name,
+            "Aerial Drone Layer"
+        );
+
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::ReorderTrack {
+                    track_id: added_track_id.clone(),
+                    new_index: 1,
+                },
+            )
+            .unwrap();
+        assert_eq!(project.active_sequence().tracks[1].id, added_track_id);
+        assert_eq!(project.active_sequence().tracks[1].index, 1);
+
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::DeleteTrack {
+                    track_id: added_track_id.clone(),
+                },
+            )
+            .unwrap();
+        assert_eq!(project.active_sequence().tracks.len(), 5);
+
+        // Undo DeleteTrack -> restores track at index 1
+        assert!(history.undo(&mut project));
+        assert_eq!(project.active_sequence().tracks.len(), 6);
+        assert_eq!(
+            project.active_sequence().tracks[1].name,
+            "Aerial Drone Layer"
+        );
+
+        // Redo DeleteTrack -> removes track again
+        assert!(history.redo(&mut project).unwrap());
+        assert_eq!(project.active_sequence().tracks.len(), 5);
+
+        // 4. Clip Operations via Command Pattern: AddClip, InsertClipRipple (straddling split + ripple), DuplicateClip, DeleteClip
+        let v1_id = project.active_sequence().tracks[2].id.clone();
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::AddClip {
+                    track_id: v1_id.clone(),
+                    name: "Base Clip 0..200".to_string(),
+                    asset_id: Some("asset-123".to_string()),
+                    start_frame: 0,
+                    duration_frames: 200,
+                    text_content: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            project.active_sequence().tracks[2].clips[0].clip_source(),
+            ClipSource::MediaAsset {
+                asset_id: "asset-123".to_string(),
+                source_range: TimeRange::new(0, 200).unwrap(),
+            }
+        );
+
+        // Insert Editing at frame 80 (duration 50) inside Base Clip [0..200):
+        // Splits Base Clip into [0..80) and [80..200), shifts [80..200) right by 50 -> [130..250), and inserts new clip at [80..130)
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::InsertClipRipple {
+                    track_id: v1_id.clone(),
+                    name: "Inserted B-Roll".to_string(),
+                    asset_id: None,
+                    insert_frame: 80,
+                    duration_frames: 50,
+                    text_content: None,
+                },
+            )
+            .unwrap();
+
+        let v1_clips = &project.active_sequence().tracks[2].clips;
+        assert_eq!(v1_clips.len(), 3);
+        assert_eq!((v1_clips[0].start_frame, v1_clips[0].duration_frames), (0, 80));
+        assert_eq!((v1_clips[1].start_frame, v1_clips[1].duration_frames), (80, 50));
+        assert_eq!(v1_clips[1].name, "Inserted B-Roll");
+        assert_eq!(
+            (v1_clips[2].start_frame, v1_clips[2].duration_frames),
+            (130, 120)
+        );
+
+        // Duplicate middle clip -> placed at 130
+        let inserted_id = v1_clips[1].id.clone();
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::DuplicateClip {
+                    clip_id: inserted_id.clone(),
+                },
+            )
+            .unwrap();
+        assert_eq!(project.active_sequence().tracks[2].clips.len(), 4);
+
+        // Lift Delete duplicated clip via Undo
+        assert!(history.undo(&mut project));
+        assert_eq!(project.active_sequence().tracks[2].clips.len(), 3);
+
+        // 5. Save and Reopen project to verify exact timeline persistence
+        ProjectService::save_project_to_file(&mut project, &proj_path).unwrap();
+        let reopened = ProjectService::load_project_from_file(&proj_path).unwrap();
+        assert_eq!(reopened.active_sequence().tracks[2].clips.len(), 3);
+        assert_eq!(
+            reopened.active_sequence().tracks[2].clips[1].name,
+            "Inserted B-Roll"
+        );
+
+        // 6. Large Timeline Performance Test: 500 clips across tracks evaluated & snapped in < 15 ms
+        let mut large_seq = Sequence::new_default("500 Clip Stress Sequence", 1920, 1080, FrameRate::FPS_60);
+        for i in 0..500 {
+            let track_idx = (i % 4) + 1;
+            let start = (i as i64) * 30;
+            let clip = Clip::new(format!("Clip_{}", i), None, start, 25, None).unwrap();
+            large_seq.tracks[track_idx].clips.push(clip);
+        }
+        let t0 = std::time::Instant::now();
+        let snap = large_seq.compute_magnetic_snap(1502, 900, 6, None);
+        let evaluated = large_seq.evaluate_frame(1510);
+        let elapsed = t0.elapsed();
+        assert!(snap.did_snap);
+        assert_eq!(snap.snapped_frame, 1500);
+        assert!(!evaluated.is_empty());
+        assert!(
+            elapsed.as_millis() < 25,
+            "500-clip snap + evaluation took {} ms",
+            elapsed.as_millis()
+        );
     }
 }

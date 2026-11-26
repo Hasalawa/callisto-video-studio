@@ -875,7 +875,9 @@ export const CallistoIPC = {
         name: name ?? null,
       });
     }
-    const seq = project.sequences[0];
+    const seq =
+      project.sequences.find((s) => s.id === project.active_sequence_id) ??
+      project.sequences[0];
     const index = seq.tracks.length;
     const newTrack = {
       id: makeId('trk'),
@@ -891,10 +893,183 @@ export const CallistoIPC = {
     };
     return {
       ...project,
-      metadata: { ...project.metadata, dirty: true },
-      sequences: project.sequences.map((s, idx) =>
-        idx === 0 ? { ...s, tracks: [...s.tracks, newTrack] } : s
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: project.sequences.map((s) =>
+        s.id === seq.id ? { ...s, tracks: [...s.tracks, newTrack] } : s
       ),
+    };
+  },
+
+  async deleteTimelineTrack(
+    project: ProjectDocument,
+    trackId: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('delete_timeline_track', { project, trackId });
+    }
+    const seq =
+      project.sequences.find((s) => s.id === project.active_sequence_id) ??
+      project.sequences[0];
+    if (seq.tracks.length <= 1) {
+      throw new Error('Cannot delete the last remaining track in a sequence');
+    }
+    const target = seq.tracks.find((t) => t.id === trackId);
+    if (!target) throw new Error(`Track '${trackId}' not found`);
+    if (target.locked) throw new Error(`Track '${target.name}' is locked`);
+
+    const remaining = seq.tracks
+      .filter((t) => t.id !== trackId)
+      .map((t, idx) => ({ ...t, index: idx }));
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: project.sequences.map((s) =>
+        s.id === seq.id ? { ...s, tracks: remaining } : s
+      ),
+    };
+  },
+
+  async renameTimelineTrack(
+    project: ProjectDocument,
+    trackId: string,
+    newName: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('rename_timeline_track', {
+        project,
+        trackId,
+        newName,
+      });
+    }
+    const trimmed = newName.trim();
+    if (!trimmed) throw new Error('Track name cannot be empty');
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: project.sequences.map((s) => ({
+        ...s,
+        tracks: s.tracks.map((t) => (t.id === trackId ? { ...t, name: trimmed } : t)),
+      })),
+    };
+  },
+
+  async reorderTimelineTrack(
+    project: ProjectDocument,
+    trackId: string,
+    newIndex: number
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('reorder_timeline_track', {
+        project,
+        trackId,
+        newIndex,
+      });
+    }
+    const seq =
+      project.sequences.find((s) => s.id === project.active_sequence_id) ??
+      project.sequences[0];
+    const currentPos = seq.tracks.findIndex((t) => t.id === trackId);
+    if (currentPos === -1) throw new Error(`Track '${trackId}' not found`);
+    const clampedIdx = Math.max(0, Math.min(seq.tracks.length - 1, newIndex));
+    const reordered = [...seq.tracks];
+    const [removed] = reordered.splice(currentPos, 1);
+    reordered.splice(clampedIdx, 0, removed);
+    const reindexed = reordered.map((t, idx) => ({ ...t, index: idx }));
+
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: project.sequences.map((s) =>
+        s.id === seq.id ? { ...s, tracks: reindexed } : s
+      ),
+    };
+  },
+
+  async insertTimelineClipRipple(
+    project: ProjectDocument,
+    trackId: string,
+    name: string,
+    startFrame: number,
+    durationFrames: number,
+    assetId: string | null = null,
+    textContent: string | null = null
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('insert_timeline_clip_ripple', {
+        request: {
+          project,
+          track_id: trackId,
+          name,
+          asset_id: assetId,
+          start_frame: startFrame,
+          duration_frames: durationFrames,
+          text_content: textContent,
+        },
+      });
+    }
+    const insertAt = Math.max(0, Math.round(startFrame));
+    const dur = Math.max(1, Math.round(durationFrames));
+    const nextSequences = project.sequences.map((seq) => ({
+      ...seq,
+      tracks: seq.tracks.map((track) => {
+        if (track.id !== trackId) return track;
+        if (track.locked) throw new Error(`Track '${track.name}' is locked`);
+        let workingClips = [...track.clips];
+
+        // If an existing clip strictly straddles insertAt, split it first
+        const straddleIdx = workingClips.findIndex(
+          (c) => c.start_frame < insertAt && c.start_frame + c.duration_frames > insertAt
+        );
+        if (straddleIdx !== -1) {
+          const c = workingClips[straddleIdx];
+          const leftDur = insertAt - c.start_frame;
+          const rightDur = c.duration_frames - leftDur;
+          const leftClip: Clip = {
+            ...c,
+            duration_frames: leftDur,
+            source_out_frame: c.source_in_frame + leftDur,
+          };
+          const rightClip: Clip = {
+            ...c,
+            id: makeId('clip'),
+            name: `${c.name} (Part 2)`,
+            start_frame: insertAt,
+            duration_frames: rightDur,
+            source_in_frame: c.source_in_frame + leftDur,
+            source_out_frame: c.source_in_frame + leftDur + rightDur,
+          };
+          workingClips.splice(straddleIdx, 1, leftClip, rightClip);
+        }
+
+        // Shift downstream clips right by dur
+        workingClips = workingClips.map((c) =>
+          c.start_frame >= insertAt ? { ...c, start_frame: c.start_frame + dur } : c
+        );
+
+        const colorTag =
+          track.kind === 'Text'
+            ? '#8b5cf6'
+            : track.kind === 'Audio'
+              ? '#10b981'
+              : '#3b82f6';
+        const inserted = createDefaultClip(
+          name,
+          insertAt,
+          dur,
+          assetId,
+          textContent,
+          colorTag
+        );
+        workingClips.push(inserted);
+        workingClips.sort((a, b) => a.start_frame - b.start_frame);
+        return { ...track, clips: workingClips };
+      }),
+    }));
+
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: nextSequences,
     };
   },
 

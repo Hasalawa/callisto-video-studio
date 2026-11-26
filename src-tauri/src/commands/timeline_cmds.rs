@@ -1,5 +1,5 @@
 use callisto_core::{
-    Clip, EvaluatedClipState, ProjectDocument, TextOverlayStyle, Track, TrackKind, TransitionSpec,
+    Clip, EvaluatedClipState, ProjectDocument, TextOverlayStyle, TrackKind, TransitionSpec,
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -21,11 +21,104 @@ pub fn add_timeline_track(
     track_kind: TrackKind,
     name: Option<String>,
 ) -> Result<ProjectDocument, String> {
-    let seq = project.active_sequence_mut();
-    let index = seq.tracks.len();
-    let default_name = name.unwrap_or_else(|| format!("{:?} {}", track_kind, index + 1));
-    let track = Track::new(default_name, track_kind, index);
-    seq.tracks.push(track);
+    project.active_sequence_mut().add_track(track_kind, name);
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn delete_timeline_track(
+    mut project: ProjectDocument,
+    track_id: String,
+) -> Result<ProjectDocument, String> {
+    project
+        .active_sequence_mut()
+        .delete_track(&track_id)
+        .map_err(|e| e.to_string())?;
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn rename_timeline_track(
+    mut project: ProjectDocument,
+    track_id: String,
+    new_name: String,
+) -> Result<ProjectDocument, String> {
+    project
+        .active_sequence_mut()
+        .rename_track(&track_id, new_name)
+        .map_err(|e| e.to_string())?;
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn reorder_timeline_track(
+    mut project: ProjectDocument,
+    track_id: String,
+    new_index: usize,
+) -> Result<ProjectDocument, String> {
+    project
+        .active_sequence_mut()
+        .reorder_track(&track_id, new_index)
+        .map_err(|e| e.to_string())?;
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn insert_timeline_clip_ripple(request: AddClipRequest) -> Result<ProjectDocument, String> {
+    let mut project = request.project;
+    let text_style = request.text_content.map(|content| TextOverlayStyle {
+        content,
+        ..TextOverlayStyle::default()
+    });
+    let clip = Clip::new(
+        request.name,
+        request.asset_id,
+        request.start_frame,
+        request.duration_frames,
+        text_style,
+    )
+    .map_err(|e| e.to_string())?;
+
+    project
+        .active_sequence_mut()
+        .insert_clip_ripple(&request.track_id, clip, request.start_frame)
+        .map_err(|e| e.to_string())?;
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn delete_timeline_clip(
+    mut project: ProjectDocument,
+    clip_id: String,
+) -> Result<ProjectDocument, String> {
+    project
+        .active_sequence_mut()
+        .delete_clip(&clip_id)
+        .map_err(|e| e.to_string())?;
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn duplicate_timeline_clip(
+    mut project: ProjectDocument,
+    clip_id: String,
+) -> Result<ProjectDocument, String> {
+    project
+        .active_sequence_mut()
+        .duplicate_clip(&clip_id)
+        .map_err(|e| e.to_string())?;
     project.metadata.updated_at = Utc::now();
     project.metadata.dirty = true;
     Ok(project)

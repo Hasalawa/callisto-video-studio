@@ -92,7 +92,11 @@ interface ProjectState {
   relinkAsset: (assetId: string, newPath: string) => Promise<void>;
   simulateAssetMissing: (assetId: string) => void;
   selectClip: (clipId: string | null, trackId?: string | null, multiSelect?: boolean) => void;
+  selectTrack: (trackId: string | null) => void;
   addTrack: (kind: TrackKind, name?: string) => Promise<void>;
+  deleteTrack: (trackId: string) => Promise<void>;
+  renameTrack: (trackId: string, newName: string) => Promise<void>;
+  reorderTrack: (trackId: string, newIndex: number) => Promise<void>;
   toggleTrackFlag: (trackId: string, flag: 'locked' | 'muted' | 'solo' | 'visible') => void;
   addClipToTrack: (
     trackId: string,
@@ -102,6 +106,14 @@ interface ProjectState {
     assetId?: string | null,
     textContent?: string | null
   ) => void;
+  insertClipRippleAtFrame: (
+    trackId: string,
+    name: string,
+    insertFrame: number,
+    durationFrames: number,
+    assetId?: string | null,
+    textContent?: string | null
+  ) => Promise<void>;
   splitClipAtFrame: (clipId: string, splitFrame: number) => Promise<void>;
   moveClipToFrame: (
     clipId: string,
@@ -733,6 +745,8 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         selectedTrackId: trackId !== undefined ? trackId : s.selectedTrackId,
       })),
 
+    selectTrack: (trackId) => set({ selectedTrackId: trackId }),
+
     addTrack: async (kind, name) => {
       try {
         pushUndoState(get().project);
@@ -745,6 +759,96 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         useNotificationStore
           .getState()
           .pushNotification('error', 'Add Track Failed', String(err));
+      }
+    },
+
+    deleteTrack: async (trackId) => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.deleteTimelineTrack(get().project, trackId);
+        set((s) => ({
+          project: updated,
+          selectedTrackId:
+            s.selectedTrackId === trackId
+              ? updated.sequences[0]?.tracks[0]?.id ?? null
+              : s.selectedTrackId,
+        }));
+        useNotificationStore
+          .getState()
+          .pushNotification('info', 'Track Deleted', 'Removed track from sequence');
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('warning', 'Delete Track Notice', String(err));
+      }
+    },
+
+    renameTrack: async (trackId, newName) => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.renameTimelineTrack(
+          get().project,
+          trackId,
+          newName
+        );
+        set({ project: updated });
+        useNotificationStore
+          .getState()
+          .pushNotification('success', 'Track Renamed', `Renamed track to '${newName.trim()}'`);
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Rename Track Failed', String(err));
+      }
+    },
+
+    reorderTrack: async (trackId, newIndex) => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.reorderTimelineTrack(
+          get().project,
+          trackId,
+          newIndex
+        );
+        set({ project: updated });
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Reorder Track Failed', String(err));
+      }
+    },
+
+    insertClipRippleAtFrame: async (
+      trackId,
+      name,
+      insertFrame,
+      durationFrames,
+      assetId = null,
+      textContent = null
+    ) => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.insertTimelineClipRipple(
+          get().project,
+          trackId,
+          name,
+          insertFrame,
+          durationFrames,
+          assetId,
+          textContent
+        );
+        set({ project: updated, selectedTrackId: trackId });
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'success',
+            'Ripple Insert Edit',
+            `Inserted '${name}' at frame ${insertFrame} and rippled downstream clips`
+          );
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Insert Edit Failed', String(err));
       }
     },
 

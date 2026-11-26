@@ -1,8 +1,27 @@
 use crate::error::{CallistoError, CallistoResult};
-use crate::time::FrameRate;
+use crate::time::{FrameRate, TimeRange, TimelinePosition};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
+
+pub type Keyframe = KeyframePoint;
+pub type Transition = TransitionSpec;
+
+/// Strongly typed descriptor of a clip's underlying media or generator source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClipSource {
+    MediaAsset {
+        asset_id: String,
+        source_range: TimeRange,
+    },
+    NestedSequence {
+        sequence_id: String,
+        source_range: TimeRange,
+    },
+    GeneratedTitle {
+        duration_frames: i64,
+    },
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TrackKind {
@@ -506,6 +525,42 @@ impl Clip {
 
     pub fn end_frame(&self) -> i64 {
         self.start_frame + self.duration_frames
+    }
+
+    pub fn timeline_position(&self) -> TimelinePosition {
+        TimelinePosition::clamped(self.start_frame)
+    }
+
+    pub fn timeline_range(&self) -> TimeRange {
+        TimeRange {
+            start: TimelinePosition::clamped(self.start_frame),
+            duration_frames: self.duration_frames.max(1),
+        }
+    }
+
+    pub fn source_range(&self) -> TimeRange {
+        TimeRange {
+            start: TimelinePosition::clamped(self.source_in_frame),
+            duration_frames: (self.source_out_frame - self.source_in_frame).max(1),
+        }
+    }
+
+    pub fn clip_source(&self) -> ClipSource {
+        if let Some(ref seq_id) = self.nested_sequence_id {
+            ClipSource::NestedSequence {
+                sequence_id: seq_id.clone(),
+                source_range: self.source_range(),
+            }
+        } else if let Some(ref aid) = self.asset_id {
+            ClipSource::MediaAsset {
+                asset_id: aid.clone(),
+                source_range: self.source_range(),
+            }
+        } else {
+            ClipSource::GeneratedTitle {
+                duration_frames: self.duration_frames.max(1),
+            }
+        }
     }
 
     /// Evaluates a single keyframed property at `local_frame` (0..duration_frames),
@@ -1301,5 +1356,226 @@ impl Sequence {
         self.markers.push(marker.clone());
         self.markers.sort_by_key(|m| m.frame);
         marker
+    }
+
+    // ========================================================================
+    // Phase 3 Complete Track Management & Clip Operations
+    // ========================================================================
+
+    pub fn add_track(&mut self, kind: TrackKind, name: Option<String>) -> Track {
+        let index = self.tracks.len();
+        let track_name = name
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| format!("{:?} {}", kind, index + 1));
+        let track = Track::new(track_name, kind, index);
+        self.tracks.push(track.clone());
+        track
+    }
+
+    pub fn delete_track(&mut self, track_id: &str) -> CallistoResult<()> {
+        if self.tracks.len() <= 1 {
+            return Err(CallistoError::ValidationError(
+                "Cannot delete the last remaining track in a sequence".to_string(),
+            ));
+        }
+        let pos = self
+            .tracks
+            .iter()
+            .position(|t| t.id == track_id)
+            .ok_or_else(|| CallistoError::NotFound(format!("Track '{}' not found", track_id)))?;
+        if self.tracks[pos].locked {
+            return Err(CallistoError::ValidationError(format!(
+                "Track '{}' is locked and cannot be deleted",
+                self.tracks[pos].name
+            )));
+        }
+        self.tracks.remove(pos);
+        for (idx, trk) in self.tracks.iter_mut().enumerate() {
+            trk.index = idx;
+        }
+        Ok(())
+    }
+
+    pub fn rename_track(&mut self, track_id: &str, new_name: impl Into<String>) -> CallistoResult<()> {
+        let trimmed = new_name.into().trim().to_string();
+        if trimmed.is_empty() {
+            return Err(CallistoError::ValidationError(
+                "Track name cannot be empty".to_string(),
+            ));
+        }
+        let track = self
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == track_id)
+            .ok_or_else(|| CallistoError::NotFound(format!("Track '{}' not found", track_id)))?;
+        track.name = trimmed;
+        Ok(())
+    }
+
+    pub fn reorder_track(&mut self, track_id: &str, new_index: usize) -> CallistoResult<()> {
+        let pos = self
+            .tracks
+            .iter()
+            .position(|t| t.id == track_id)
+            .ok_or_else(|| CallistoError::NotFound(format!("Track '{}' not found", track_id)))?;
+        let target_idx = new_index.min(self.tracks.len().saturating_sub(1));
+        if pos != target_idx {
+            let track = self.tracks.remove(pos);
+            self.tracks.insert(target_idx, track);
+            for (idx, trk) in self.tracks.iter_mut().enumerate() {
+                trk.index = idx;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_track_flags(
+        &mut self,
+        track_id: &str,
+        locked: Option<bool>,
+        muted: Option<bool>,
+        solo: Option<bool>,
+        visible: Option<bool>,
+    ) -> CallistoResult<()> {
+        let track = self
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == track_id)
+            .ok_or_else(|| CallistoError::NotFound(format!("Track '{}' not found", track_id)))?;
+        if let Some(l) = locked {
+            track.locked = l;
+        }
+        if let Some(m) = muted {
+            track.muted = m;
+        }
+        if let Some(s) = solo {
+            track.solo = s;
+        }
+        if let Some(v) = visible {
+            track.visible = v;
+        }
+        Ok(())
+    }
+
+    /// Standard non-ripple lift delete of a clip.
+    pub fn delete_clip(&mut self, clip_id: &str) -> CallistoResult<()> {
+        for track in &mut self.tracks {
+            if let Some(pos) = track.clips.iter().position(|c| c.id == clip_id) {
+                if track.locked {
+                    return Err(CallistoError::ValidationError(format!(
+                        "Track '{}' is locked",
+                        track.name
+                    )));
+                }
+                track.clips.remove(pos);
+                return Ok(());
+            }
+        }
+        Err(CallistoError::NotFound(format!("Clip '{}' not found", clip_id)))
+    }
+
+    /// Duplicates a clip immediately after its end frame on the same track.
+    pub fn duplicate_clip(&mut self, clip_id: &str) -> CallistoResult<Clip> {
+        for track in &mut self.tracks {
+            if let Some(pos) = track.clips.iter().position(|c| c.id == clip_id) {
+                if track.locked {
+                    return Err(CallistoError::ValidationError(format!(
+                        "Track '{}' is locked",
+                        track.name
+                    )));
+                }
+                let mut cloned = track.clips[pos].clone();
+                cloned.id = Uuid::new_v4().to_string();
+                cloned.name = format!("{} (Copy)", cloned.name);
+                cloned.start_frame = track.clips[pos].end_frame();
+                let returned = cloned.clone();
+                track.clips.insert(pos + 1, cloned);
+                track.sort_clips_by_start();
+                return Ok(returned);
+            }
+        }
+        Err(CallistoError::NotFound(format!("Clip '{}' not found", clip_id)))
+    }
+
+    /// Insert Editing (Ripple Insert):
+    /// Places `new_clip` at `insert_frame` on `track_id`. If an existing clip spans `insert_frame`,
+    /// splits that clip at `insert_frame` first, then ripples all clips at or after `insert_frame`
+    /// right by `new_clip.duration_frames`.
+    pub fn insert_clip_ripple(
+        &mut self,
+        track_id: &str,
+        mut new_clip: Clip,
+        insert_frame: i64,
+    ) -> CallistoResult<Clip> {
+        let clamped_insert = insert_frame.max(0);
+        let track = self
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == track_id)
+            .ok_or_else(|| CallistoError::NotFound(format!("Track '{}' not found", track_id)))?;
+        if track.locked {
+            return Err(CallistoError::ValidationError(format!(
+                "Track '{}' is locked",
+                track.name
+            )));
+        }
+
+        // If an existing clip strictly straddles `clamped_insert`, split it first
+        if let Some(straddling_pos) = track
+            .clips
+            .iter()
+            .position(|c| c.start_frame < clamped_insert && c.end_frame() > clamped_insert)
+        {
+            let (left, right) = track.clips[straddling_pos].split_at(clamped_insert)?;
+            track.clips[straddling_pos] = left;
+            track.clips.insert(straddling_pos + 1, right);
+        }
+
+        let shift = new_clip.duration_frames;
+        for clip in &mut track.clips {
+            if clip.start_frame >= clamped_insert {
+                clip.start_frame += shift;
+            }
+        }
+
+        new_clip.start_frame = clamped_insert;
+        let returned = new_clip.clone();
+        track.clips.push(new_clip);
+        track.sort_clips_by_start();
+        Ok(returned)
+    }
+}
+
+/// Top-level `Timeline` domain aggregate managing multi-sequence timelines and active sequence routing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Timeline {
+    pub sequences: Vec<Sequence>,
+    pub active_sequence_id: String,
+}
+
+impl Timeline {
+    pub fn new(primary_sequence: Sequence) -> Self {
+        let active_sequence_id = primary_sequence.id.clone();
+        Self {
+            sequences: vec![primary_sequence],
+            active_sequence_id,
+        }
+    }
+
+    pub fn active_sequence(&self) -> &Sequence {
+        self.sequences
+            .iter()
+            .find(|s| s.id == self.active_sequence_id)
+            .unwrap_or(&self.sequences[0])
+    }
+
+    pub fn active_sequence_mut(&mut self) -> &mut Sequence {
+        let id = self.active_sequence_id.clone();
+        if self.sequences.iter().any(|s| s.id == id) {
+            self.sequences.iter_mut().find(|s| s.id == id).unwrap()
+        } else {
+            &mut self.sequences[0]
+        }
     }
 }
