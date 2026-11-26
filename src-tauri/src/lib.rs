@@ -78,6 +78,8 @@ pub fn run() {
             commands::ungroup_timeline_clips,
             commands::add_timeline_marker,
             commands::evaluate_sequence_frame,
+            commands::evaluate_composited_sequence_frame,
+            commands::reorder_clip_effect,
             commands::upsert_clip_keyframe,
             commands::remove_clip_keyframe,
             commands::set_clip_transition,

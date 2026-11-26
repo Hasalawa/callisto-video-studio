@@ -449,6 +449,17 @@ describe('Callisto Video Studio — Phase 1-3 Verification Suite', () => {
     const evalF50 = evaluateClipAtTimelineFrame(updatedClip, 50)!;
     expect(evalF50.transform.scale_x).toBeCloseTo(150, 2);
     expect(evalF50.transform.opacity).toBeCloseTo(100, 2);
+
+    // 5. Stack a second effect and verify effect stack reordering
+    useProjectStore
+      .getState()
+      .addEffectToSelectedClip('glow', 'Anamorphic Glow');
+    const secondEffectId =
+      useProjectStore.getState().project.sequences[0].tracks[2].clips[0].effects[1].id;
+    useProjectStore.getState().reorderEffectOnSelectedClip(secondEffectId, 0);
+    expect(
+      useProjectStore.getState().project.sequences[0].tracks[2].clips[0].effects[0].id
+    ).toBe(secondEffectId);
   });
 
   it('executes Phase 5 rendering and export: timeline compilation, hardware encoder probe, job execution, validation, and cancellation', async () => {

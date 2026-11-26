@@ -143,6 +143,7 @@ interface ProjectState {
   addEffectToSelectedClip: (effectType: string, name: string) => void;
   updateEffectIntensityOnSelectedClip: (effectId: string, intensity: number) => void;
   toggleEffectOnSelectedClip: (effectId: string) => void;
+  reorderEffectOnSelectedClip: (effectId: string, newIndex: number) => void;
   removeEffectFromSelectedClip: (effectId: string) => void;
   upsertKeyframeOnSelectedClip: (
     property: string,
@@ -1243,6 +1244,19 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           fx.id === effectId ? { ...fx, enabled: !fx.enabled } : fx
         ),
       }));
+    },
+
+    reorderEffectOnSelectedClip: (effectId, newIndex) => {
+      get().updateSelectedClip((clip) => {
+        const pos = clip.effects.findIndex((fx) => fx.id === effectId);
+        if (pos === -1) return clip;
+        const target = Math.max(0, Math.min(clip.effects.length - 1, newIndex));
+        if (pos === target) return clip;
+        const next = [...clip.effects];
+        const [item] = next.splice(pos, 1);
+        next.splice(target, 0, item);
+        return { ...clip, effects: next };
+      });
     },
 
     removeEffectFromSelectedClip: (effectId) => {

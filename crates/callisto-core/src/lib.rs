@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod command;
+pub mod editing_subsystems;
 pub mod error;
 pub mod media;
 pub mod media_processor;
@@ -17,6 +18,13 @@ pub use ai::{
     SilenceInterval, SubtitleSegment,
 };
 pub use command::{CommandHistory, TimelineCommand};
+pub use editing_subsystems::{
+    AudioEditingSubsystem, AudioMeterReading, BuiltinEffectKind, ColorGradingSubsystem,
+    CompositedFrameDescriptor, CompositedLayerDescriptor, CompositingSubsystem, CropSubsystem,
+    EffectEvaluationStrategy, EffectsSubsystem, EvaluatedEffectStackSummary,
+    FrameInterpolationMode, KeyframeSubsystem, SpeedSubsystem, TextGraphicsSubsystem,
+    TransformSubsystem, TransitionSubsystem,
+};
 pub use error::{CallistoError, CallistoResult};
 pub use media::{MediaAsset, MediaKind, MissingMediaReport, ProxyStatus};
 pub use media_processor::{
@@ -1247,6 +1255,181 @@ mod tests {
             elapsed.as_millis() < 25,
             "500-clip snap + evaluation took {} ms",
             elapsed.as_millis()
+        );
+    }
+
+    #[test]
+    fn test_phase4_all_10_editing_subsystems_effects_factory_transitions_keyframes_stereo_audio_and_compositing() {
+        let dir = tempdir().expect("tempdir");
+        let proj_path = dir.path().join("Phase4_Subsystems.cvsproj");
+
+        let mut project =
+            ProjectDocument::new("Phase 4 Subsystems Suite", ProjectSettings::default()).unwrap();
+        let v1_clip = Clip::new("Hero Video Clip", None, 0, 200, None).unwrap();
+        let a1_clip = Clip::new("Stereo Dialogue Clip", None, 0, 200, None).unwrap();
+        project.active_sequence_mut().tracks[2].clips.push(v1_clip);
+        project.active_sequence_mut().tracks[3].clips.push(a1_clip);
+
+        // 1. TransformSubsystem & CropSubsystem
+        {
+            let clip = &mut project.active_sequence_mut().tracks[2].clips[0];
+            TransformSubsystem::apply_uniform_scale(clip, 135.0).unwrap();
+            assert_eq!(clip.transform.scale_x, 135.0);
+            assert_eq!(clip.transform.scale_y, 135.0);
+
+            let (fit_x, fit_y) =
+                TransformSubsystem::compute_aspect_fit_scale(3840, 2160, 1920, 1080, false);
+            assert_eq!((fit_x, fit_y), (50.0, 50.0));
+
+            CropSubsystem::apply_crop(clip, 10.0, 10.0, 12.0, 12.0).unwrap();
+            assert_eq!(clip.crop.top, 10.0);
+            // Combined crop > 95% must fail validation
+            assert!(CropSubsystem::apply_crop(clip, 60.0, 40.0, 0.0, 0.0).is_err());
+        }
+
+        // 2. SpeedSubsystem (Speed adjustment + timeline duration sync + Freeze Frame)
+        {
+            let clip = &mut project.active_sequence_mut().tracks[2].clips[0];
+            SpeedSubsystem::apply_speed(clip, 2.0, true).unwrap();
+            assert_eq!(clip.speed, 2.0);
+            assert_eq!(clip.duration_frames, 100);
+            SpeedSubsystem::set_freeze_frame(clip, Some(25)).unwrap();
+            assert_eq!(clip.freeze_frame, Some(25));
+            SpeedSubsystem::set_freeze_frame(clip, None).unwrap();
+        }
+
+        // 3. EffectsSubsystem: Factory creation of all 13 effects + Reordering + Keyframed Effect Evaluation
+        {
+            let clip = &mut project.active_sequence_mut().tracks[2].clips[0];
+            for kind in BuiltinEffectKind::ALL {
+                let fx = EffectsSubsystem::create_effect(*kind, 60.0);
+                clip.effects.push(fx);
+            }
+            assert_eq!(clip.effects.len(), 13);
+
+            let first_fx_id = clip.effects[0].id.clone();
+            let second_fx_id = clip.effects[1].id.clone();
+            EffectsSubsystem::reorder_effect(clip, &first_fx_id, 1).unwrap();
+            assert_eq!(clip.effects[0].id, second_fx_id);
+            assert_eq!(clip.effects[1].id, first_fx_id);
+
+            // Keyframe gaussian_blur intensity: 20% @ 0f -> 100% @ 50f
+            let gblur_id = clip
+                .effects
+                .iter()
+                .find(|f| f.effect_type == "gaussian_blur")
+                .unwrap()
+                .id
+                .clone();
+            KeyframeSubsystem::add_or_update_keyframe(
+                clip,
+                format!("effect.{}.intensity", gblur_id),
+                0,
+                20.0,
+                "Linear",
+            )
+            .unwrap();
+            KeyframeSubsystem::add_or_update_keyframe(
+                clip,
+                format!("effect.{}.intensity", gblur_id),
+                50,
+                100.0,
+                "Linear",
+            )
+            .unwrap();
+
+            let stack_at_0 = EffectsSubsystem::evaluate_effect_stack(clip, 0);
+            let stack_at_50 = EffectsSubsystem::evaluate_effect_stack(clip, 50);
+            assert_eq!(stack_at_0.active_effect_count, 13);
+            assert!(stack_at_50.total_blur_px > stack_at_0.total_blur_px);
+        }
+
+        // 4. TransitionSubsystem: Validated boundary durations
+        {
+            let clip = &mut project.active_sequence_mut().tracks[2].clips[0]; // duration = 100f
+            TransitionSubsystem::apply_transition(clip, "in", Some("CrossDissolve".to_string()), 30)
+                .unwrap();
+            TransitionSubsystem::apply_transition(
+                clip,
+                "out",
+                Some("BlurTransition".to_string()),
+                30,
+            )
+            .unwrap();
+            // Combined transition 30f + 80f = 110f > 100f clip duration must be rejected
+            assert!(TransitionSubsystem::apply_transition(
+                clip,
+                "out",
+                Some("WipeLeft".to_string()),
+                80,
+            )
+            .is_err());
+        }
+
+        // 5. AudioEditingSubsystem: Constant-power stereo pan + 3-band EQ + Stereo Peak Meter
+        {
+            let audio_clip = &mut project.active_sequence_mut().tracks[3].clips[0];
+            audio_clip.audio.volume_db = 3.0;
+            audio_clip.audio.pan = -50.0; // Panned left
+            audio_clip.audio.eq_low_db = 3.0;
+            audio_clip.audio.eq_high_db = 3.0;
+
+            let meter = AudioEditingSubsystem::evaluate_master_stereo_meter(
+                project.active_sequence(),
+                40,
+            );
+            // Both Video 1 (with embedded audio) and Audio 1 are active at frame 40
+            assert_eq!(meter.active_audio_clips, 2);
+            // Left channel must be louder than right channel when Audio 1 is panned -50
+            assert!(meter.left_linear > meter.right_linear);
+            assert!(meter.left_db > meter.right_db);
+        }
+
+        // 6. TextGraphicsSubsystem & CompositingSubsystem (with Before/After bypass comparison)
+        {
+            let mut title_clip = Clip::new("Broadcast Title", None, 0, 100, None).unwrap();
+            TextGraphicsSubsystem::apply_template_preset(
+                &mut title_clip,
+                "LowerThird",
+                Some("CALLISTO STUDIO LIVE"),
+            );
+            TextGraphicsSubsystem::attach_basic_shape(
+                &mut title_clip,
+                "LowerThirdBanner",
+                "#38BDF8",
+            );
+            project
+                .active_sequence_mut()
+                .tracks[0]
+                .clips
+                .push(title_clip);
+
+            let graded_frame = CompositingSubsystem::evaluate_composited_frame(
+                project.active_sequence(),
+                25,
+                false,
+            );
+            let bypassed_frame = CompositingSubsystem::evaluate_composited_frame(
+                project.active_sequence(),
+                25,
+                true,
+            );
+            assert_eq!(graded_frame.layers.len(), 2);
+            assert!(graded_frame.layers[0].effect_summary.active_effect_count > 0);
+            assert_eq!(bypassed_frame.layers[0].effect_summary.active_effect_count, 0);
+        }
+
+        // 7. Save and Reopen persistence check
+        ProjectService::save_project_to_file(&mut project, &proj_path).unwrap();
+        let reopened = ProjectService::load_project_from_file(&proj_path).unwrap();
+        assert_eq!(reopened.active_sequence().tracks[2].clips[0].effects.len(), 13);
+        assert_eq!(
+            reopened.active_sequence().tracks[0].clips[0]
+                .text_style
+                .as_ref()
+                .unwrap()
+                .content,
+            "CALLISTO STUDIO LIVE"
         );
     }
 }

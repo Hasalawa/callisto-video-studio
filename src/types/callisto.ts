@@ -277,6 +277,62 @@ export interface EvaluatedClipState {
   nested_sequence_id?: string | null;
 }
 
+export interface AudioMeterReading {
+  left_linear: number;
+  right_linear: number;
+  left_db: number;
+  right_db: number;
+  active_audio_clips: number;
+  clipping: boolean;
+}
+
+export function computeMasterStereoMeter(
+  sequence: Sequence,
+  timelineFrame: number
+): AudioMeterReading {
+  const anySolo = sequence.tracks.some((t) => t.kind === 'Audio' && t.solo);
+  let sumLeftSq = 0;
+  let sumRightSq = 0;
+  let activeCount = 0;
+
+  for (const track of sequence.tracks) {
+    if (track.muted || (anySolo && !track.solo) || track.kind === 'Text') continue;
+    for (const clip of track.clips) {
+      const state = evaluateClipAtTimelineFrame(clip, timelineFrame);
+      if (state && state.audio_linear_gain > 0) {
+        activeCount++;
+        const eqBoostDb =
+          ((clip.audio.eq_low_db ?? 0) +
+            (clip.audio.eq_mid_db ?? 0) +
+            (clip.audio.eq_high_db ?? 0)) /
+          3;
+        const eqMult = Math.pow(10, eqBoostDb / 20);
+        const effGain = state.audio_linear_gain * eqMult;
+        const clampedPan = Math.min(1, Math.max(-1, state.audio_pan / 100));
+        const angle = (clampedPan + 1) * 0.25 * Math.PI;
+        const l = effGain * Math.cos(angle);
+        const r = effGain * Math.sin(angle);
+        sumLeftSq += l * l;
+        sumRightSq += r * r;
+      }
+    }
+  }
+
+  const leftLin = Math.sqrt(sumLeftSq);
+  const rightLin = Math.sqrt(sumRightSq);
+  const toDb = (lin: number) =>
+    lin <= 0.0001 ? -60 : Math.min(12, Math.max(-60, 20 * Math.log10(lin)));
+
+  return {
+    left_linear: leftLin,
+    right_linear: rightLin,
+    left_db: Number(toDb(leftLin).toFixed(1)),
+    right_db: Number(toDb(rightLin).toFixed(1)),
+    active_audio_clips: activeCount,
+    clipping: leftLin > 1 || rightLin > 1,
+  };
+}
+
 export interface Clip {
   id: string;
   asset_id: string | null;

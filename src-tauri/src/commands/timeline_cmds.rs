@@ -1,5 +1,6 @@
 use callisto_core::{
-    Clip, EvaluatedClipState, ProjectDocument, TextOverlayStyle, TrackKind, TransitionSpec,
+    Clip, CompositedFrameDescriptor, CompositingSubsystem, EffectsSubsystem, EvaluatedClipState,
+    KeyframeSubsystem, ProjectDocument, TextOverlayStyle, TrackKind, TransitionSubsystem,
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -298,6 +299,39 @@ pub fn evaluate_sequence_frame(
 }
 
 #[tauri::command]
+pub fn evaluate_composited_sequence_frame(
+    project: ProjectDocument,
+    timeline_frame: i64,
+    bypass_color_and_effects: bool,
+) -> Result<CompositedFrameDescriptor, String> {
+    Ok(CompositingSubsystem::evaluate_composited_frame(
+        project.active_sequence(),
+        timeline_frame,
+        bypass_color_and_effects,
+    ))
+}
+
+#[tauri::command]
+pub fn reorder_clip_effect(
+    mut project: ProjectDocument,
+    clip_id: String,
+    effect_id: String,
+    new_index: usize,
+) -> Result<ProjectDocument, String> {
+    {
+        let clip = project
+            .active_sequence_mut()
+            .find_clip_mut(&clip_id)
+            .map_err(|e| e.to_string())?;
+        EffectsSubsystem::reorder_effect(clip, &effect_id, new_index)
+            .map_err(|e| e.to_string())?;
+    }
+    project.metadata.updated_at = Utc::now();
+    project.metadata.dirty = true;
+    Ok(project)
+}
+
+#[tauri::command]
 pub fn upsert_clip_keyframe(
     mut project: ProjectDocument,
     clip_id: String,
@@ -311,7 +345,14 @@ pub fn upsert_clip_keyframe(
             .active_sequence_mut()
             .find_clip_mut(&clip_id)
             .map_err(|e| e.to_string())?;
-        clip.upsert_keyframe(property, frame_offset, value, interpolation);
+        KeyframeSubsystem::add_or_update_keyframe(
+            clip,
+            property,
+            frame_offset,
+            value,
+            interpolation,
+        )
+        .map_err(|e| e.to_string())?;
     }
     project.metadata.updated_at = Utc::now();
     project.metadata.dirty = true;
@@ -349,15 +390,13 @@ pub fn set_clip_transition(
             .active_sequence_mut()
             .find_clip_mut(&clip_id)
             .map_err(|e| e.to_string())?;
-        let spec = transition_type.map(|t| TransitionSpec {
-            transition_type: t,
-            duration_frames: duration_frames.max(1),
-        });
-        if edge.eq_ignore_ascii_case("in") {
-            clip.transition_in = spec;
-        } else {
-            clip.transition_out = spec;
-        }
+        TransitionSubsystem::apply_transition(
+            clip,
+            &edge,
+            transition_type,
+            duration_frames,
+        )
+        .map_err(|e| e.to_string())?;
     }
     project.metadata.updated_at = Utc::now();
     project.metadata.dirty = true;
