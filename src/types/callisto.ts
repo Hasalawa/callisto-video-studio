@@ -62,6 +62,50 @@ export interface MissingMediaReport {
   relative_path: string | null;
 }
 
+export type ProxyQualityPreset = 'Quarter' | 'Half' | 'Standard720p';
+export type MediaViewMode = 'grid' | 'list';
+export type MediaSortField = 'name' | 'duration' | 'size' | 'date' | 'kind';
+export type MediaSortDirection = 'asc' | 'desc';
+
+export type ImportItemOutcome =
+  | 'Imported'
+  | 'DuplicateSkipped'
+  | 'UnsupportedFormat'
+  | 'ValidationFailed'
+  | 'Cancelled';
+
+export interface ImportFileResult {
+  file_path: string;
+  file_name: string;
+  outcome: ImportItemOutcome;
+  asset_id: string | null;
+  message: string;
+}
+
+export interface BatchImportReport {
+  job_id: string;
+  total_candidates: number;
+  imported_count: number;
+  duplicate_count: number;
+  failed_count: number;
+  cancelled: boolean;
+  results: ImportFileResult[];
+}
+
+export interface BatchImportResponse {
+  project: ProjectDocument;
+  report: BatchImportReport;
+}
+
+export interface CacheRecoveryReport {
+  thumbnails_verified: number;
+  thumbnails_regenerated: number;
+  waveforms_verified: number;
+  waveforms_regenerated: number;
+  proxies_verified: number;
+  proxies_reset_to_original: number;
+}
+
 export interface Transform2D {
   position_x: number;
   position_y: number;

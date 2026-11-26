@@ -224,6 +224,31 @@ impl ProjectDocument {
         Ok(())
     }
 
+    /// Removes one or more media assets from the project library without deleting the user's original files on disk.
+    /// Any timeline clips referencing the removed asset IDs have their `asset_id` unlinked cleanly.
+    pub fn remove_media_assets_from_library(&mut self, asset_ids: &[String]) -> usize {
+        let before = self.media_assets.len();
+        self.media_assets
+            .retain(|a| !asset_ids.iter().any(|id| id == &a.id));
+        let removed = before.saturating_sub(self.media_assets.len());
+        if removed > 0 {
+            for seq in &mut self.sequences {
+                for track in &mut seq.tracks {
+                    for clip in &mut track.clips {
+                        if let Some(ref cid) = clip.asset_id {
+                            if asset_ids.iter().any(|id| id == cid) {
+                                clip.asset_id = None;
+                            }
+                        }
+                    }
+                }
+            }
+            self.metadata.updated_at = Utc::now();
+            self.metadata.dirty = true;
+        }
+        removed
+    }
+
     /// Updates active project resolution, rational frame rate, aspect ratio, and autosave settings,
     /// propagating resolution and frame rate to the active sequence non-destructively.
     pub fn update_project_settings(&mut self, new_settings: ProjectSettings) -> CallistoResult<()> {

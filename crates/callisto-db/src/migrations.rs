@@ -1,6 +1,6 @@
 use rusqlite::{Connection, Result as SqlResult};
 
-pub const LATEST_SCHEMA_VERSION: i32 = 2;
+pub const LATEST_SCHEMA_VERSION: i32 = 3;
 
 const MIGRATION_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -170,6 +170,96 @@ pub fn run_migrations(conn: &mut Connection) -> SqlResult<i32> {
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, datetime('now'))",
             [2],
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 3 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS media_metadata (
+                asset_id TEXT PRIMARY KEY,
+                container_format TEXT NOT NULL,
+                video_codec TEXT,
+                audio_codec TEXT,
+                pixel_format TEXT,
+                duration_secs REAL NOT NULL DEFAULT 0.0,
+                width INTEGER,
+                height INTEGER,
+                audio_channels INTEGER,
+                sample_rate INTEGER,
+                bitrate_kbps INTEGER,
+                FOREIGN KEY (asset_id) REFERENCES media_assets(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS media_folders (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                parent_folder TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS thumbnail_references (
+                id TEXT PRIMARY KEY,
+                asset_id TEXT NOT NULL,
+                source_fingerprint TEXT NOT NULL,
+                size_preset TEXT NOT NULL,
+                width INTEGER NOT NULL,
+                height INTEGER NOT NULL,
+                file_path TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS waveform_references (
+                id TEXT PRIMARY KEY,
+                asset_id TEXT NOT NULL,
+                source_fingerprint TEXT NOT NULL,
+                bucket_count INTEGER NOT NULL,
+                file_path TEXT NOT NULL,
+                peaks_json TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS proxy_references (
+                id TEXT PRIMARY KEY,
+                asset_id TEXT NOT NULL,
+                source_fingerprint TEXT NOT NULL,
+                quality_preset TEXT NOT NULL,
+                width INTEGER NOT NULL,
+                height INTEGER NOT NULL,
+                file_path TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS import_jobs (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                total_files INTEGER NOT NULL,
+                imported_files INTEGER NOT NULL,
+                duplicate_files INTEGER NOT NULL,
+                failed_files INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                error_message TEXT,
+                created_at TEXT NOT NULL,
+                completed_at TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_media_folders_project ON media_folders(project_id);
+            CREATE INDEX IF NOT EXISTS idx_thumbnail_refs_asset ON thumbnail_references(asset_id);
+            CREATE INDEX IF NOT EXISTS idx_waveform_refs_asset ON waveform_references(asset_id);
+            CREATE INDEX IF NOT EXISTS idx_proxy_refs_asset ON proxy_references(asset_id);
+            CREATE INDEX IF NOT EXISTS idx_import_jobs_project ON import_jobs(project_id);
+            "#,
+        )?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, datetime('now'))",
+            [3],
         )?;
         tx.commit()?;
     }

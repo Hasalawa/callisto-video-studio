@@ -1,7 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import {
   BackupInfo,
+  BatchImportResponse,
   CacheCleanupReport,
+  CacheRecoveryReport,
   CacheStats,
   Clip,
   CompiledRenderPlan,
@@ -9,11 +11,13 @@ import {
   ExportJobRecord,
   HardwareEncodingCapabilities,
   HighlightSuggestion,
+  ImportFileResult,
   MediaAsset,
   MediaKind,
   MissingMediaReport,
   ProductionReadinessReport,
   ProjectDocument,
+  ProxyQualityPreset,
   RecentProjectRecord,
   SaveProjectResponse,
   SceneCutBoundary,
@@ -526,6 +530,14 @@ export const CallistoIPC = {
     if (isTauriRuntime()) {
       return invoke<ProjectDocument>('register_media_asset', { project, filePath });
     }
+    const normalizedCandidate = filePath.replace(/\\/g, '/').toLowerCase();
+    const duplicate = project.media_assets.find(
+      (a) => a.absolute_path.replace(/\\/g, '/').toLowerCase() === normalizedCandidate
+    );
+    if (duplicate) {
+      throw new Error(`Duplicate media detected: '${duplicate.name}' is already in the library`);
+    }
+
     const ext = (filePath.split('.').pop() || '').toLowerCase();
     const videoExts = ['mp4', 'mov', 'mkv', 'webm', 'avi'];
     const audioExts = ['mp3', 'wav', 'aac', 'flac', 'ogg'];
@@ -568,7 +580,7 @@ export const CallistoIPC = {
       sample_rate: kind === 'Image' ? null : 48000,
       bitrate_kbps: kind === 'Video' ? 14500 : kind === 'Audio' ? 1536 : null,
       file_size_bytes: 24_500_000,
-      fingerprint: makeId('sha256'),
+      fingerprint: `sha256-${normalizedCandidate}`,
       is_missing: false,
       proxy_path: project.settings.proxy_enabled
         ? `D:/CallistoProjects/.callisto/cache/proxies/${assetId}_proxy.mp4`
@@ -587,9 +599,134 @@ export const CallistoIPC = {
     };
   },
 
-  async generateAssetProxy(project: ProjectDocument, assetId: string): Promise<ProjectDocument> {
+  async importMediaBatch(
+    project: ProjectDocument,
+    filePaths: string[],
+    targetFolder?: string
+  ): Promise<BatchImportResponse> {
     if (isTauriRuntime()) {
-      return invoke<ProjectDocument>('generate_asset_proxy', { project, assetId });
+      return invoke<BatchImportResponse>('import_media_batch', {
+        project,
+        filePaths,
+        targetFolder: targetFolder ?? null,
+      });
+    }
+    let current = structuredClone(project);
+    const results: ImportFileResult[] = [];
+    let importedCount = 0;
+    let duplicateCount = 0;
+    let failedCount = 0;
+
+    for (const rawPath of filePaths) {
+      const filePath = rawPath.trim();
+      const fileName = filePath.split(/[\\/]/).pop() || filePath;
+      if (!filePath) continue;
+      try {
+        current = await this.registerMediaAsset(current, filePath);
+        const added = current.media_assets[current.media_assets.length - 1];
+        if (targetFolder && targetFolder !== 'ALL') {
+          added.folder = targetFolder;
+        }
+        importedCount++;
+        results.push({
+          file_path: filePath,
+          file_name: fileName,
+          outcome: 'Imported',
+          asset_id: added.id,
+          message: 'Imported, probed, and cached',
+        });
+      } catch (err) {
+        const msg = String(err);
+        if (msg.includes('Duplicate media detected')) {
+          duplicateCount++;
+          results.push({
+            file_path: filePath,
+            file_name: fileName,
+            outcome: 'DuplicateSkipped',
+            asset_id: null,
+            message: msg,
+          });
+        } else if (msg.includes('Unsupported media')) {
+          failedCount++;
+          results.push({
+            file_path: filePath,
+            file_name: fileName,
+            outcome: 'UnsupportedFormat',
+            asset_id: null,
+            message: msg,
+          });
+        } else {
+          failedCount++;
+          results.push({
+            file_path: filePath,
+            file_name: fileName,
+            outcome: 'ValidationFailed',
+            asset_id: null,
+            message: msg,
+          });
+        }
+      }
+    }
+
+    return {
+      project: current,
+      report: {
+        job_id: makeId('impjob'),
+        total_candidates: filePaths.length,
+        imported_count: importedCount,
+        duplicate_count: duplicateCount,
+        failed_count: failedCount,
+        cancelled: false,
+        results,
+      },
+    };
+  },
+
+  async importMediaFolder(
+    project: ProjectDocument,
+    folderPath: string,
+    targetFolder?: string
+  ): Promise<BatchImportResponse> {
+    if (isTauriRuntime()) {
+      return invoke<BatchImportResponse>('import_media_folder', {
+        project,
+        folderPath,
+        targetFolder: targetFolder ?? null,
+      });
+    }
+    const cleanFolder = folderPath.replace(/[\\/]+$/, '');
+    const binName = targetFolder && targetFolder !== 'ALL'
+      ? targetFolder
+      : cleanFolder.split(/[\\/]/).pop() || 'B-Roll';
+    return this.importMediaBatch(
+      project,
+      [
+        `${cleanFolder}/Folder_Clip_01.mp4`,
+        `${cleanFolder}/Folder_Audio_01.wav`,
+        `${cleanFolder}/Folder_Still_01.png`,
+      ],
+      binName
+    );
+  },
+
+  async cancelMediaOperation(): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return invoke<boolean>('cancel_media_operation');
+    }
+    return true;
+  },
+
+  async generateAssetProxy(
+    project: ProjectDocument,
+    assetId: string,
+    qualityPreset: ProxyQualityPreset = 'Half'
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('generate_asset_proxy', {
+        project,
+        assetId,
+        qualityPreset,
+      });
     }
     return {
       ...project,
@@ -598,11 +735,77 @@ export const CallistoIPC = {
         a.id === assetId
           ? {
               ...a,
-              proxy_path: `D:/CallistoProjects/.callisto/cache/proxies/${a.id}_proxy.mp4`,
+              proxy_path: `D:/CallistoProjects/.callisto/cache/proxies/${a.id}_${qualityPreset.toLowerCase()}_proxy.mp4`,
               proxy_status: 'Ready',
             }
           : a
       ),
+    };
+  },
+
+  async renameMediaAsset(
+    project: ProjectDocument,
+    assetId: string,
+    newName: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('rename_media_asset', { project, assetId, newName });
+    }
+    const trimmed = newName.trim();
+    if (!trimmed) throw new Error('Media asset display name cannot be empty');
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      media_assets: project.media_assets.map((a) =>
+        a.id === assetId ? { ...a, name: trimmed } : a
+      ),
+    };
+  },
+
+  async removeMediaAssets(
+    project: ProjectDocument,
+    assetIds: string[]
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('remove_media_assets', { project, assetIds });
+    }
+    const idSet = new Set(assetIds);
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      media_assets: project.media_assets.filter((a) => !idSet.has(a.id)),
+      sequences: project.sequences.map((seq) => ({
+        ...seq,
+        tracks: seq.tracks.map((trk) => ({
+          ...trk,
+          clips: trk.clips.map((c) =>
+            c.asset_id && idSet.has(c.asset_id) ? { ...c, asset_id: null } : c
+          ),
+        })),
+      })),
+    };
+  },
+
+  async recoverProjectMediaCache(
+    project: ProjectDocument
+  ): Promise<{ project: ProjectDocument; report: CacheRecoveryReport }> {
+    if (isTauriRuntime()) {
+      const [recoveredProject, report] = await invoke<[ProjectDocument, CacheRecoveryReport]>(
+        'recover_project_media_cache',
+        { project }
+      );
+      return { project: recoveredProject, report };
+    }
+    return {
+      project,
+      report: {
+        thumbnails_verified: project.media_assets.length,
+        thumbnails_regenerated: 0,
+        waveforms_verified: project.media_assets.length,
+        waveforms_regenerated: 0,
+        proxies_verified: project.media_assets.filter((a) => a.proxy_status === 'Ready').length,
+        proxies_reset_to_original: 0,
+      },
     };
   },
 

@@ -1,8 +1,11 @@
 use crate::migrations::run_migrations;
-use callisto_core::ProjectDocument;
+use callisto_core::{
+    ProxyReference, ThumbnailReference, WaveformReference, ProjectDocument,
+};
 use chrono::Utc;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Mutex;
 use thiserror::Error;
@@ -102,6 +105,29 @@ pub struct CacheStats {
     pub proxy_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaFolderRecord {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub parent_folder: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportJobRecord {
+    pub id: String,
+    pub project_id: String,
+    pub total_files: usize,
+    pub imported_files: usize,
+    pub duplicate_files: usize,
+    pub failed_files: usize,
+    pub status: String,
+    pub error_message: Option<String>,
+    pub created_at: String,
+    pub completed_at: Option<String>,
+}
+
 pub struct CallistoDatabase {
     conn: Mutex<Connection>,
 }
@@ -180,7 +206,13 @@ impl CallistoDatabase {
             params![project.metadata.id],
         )?;
 
+        let mut discovered_folders = BTreeSet::new();
+        for default_bin in ["Video", "Audio", "Images", "B-Roll", "VFX"] {
+            discovered_folders.insert(default_bin.to_string());
+        }
+
         for asset in &project.media_assets {
+            discovered_folders.insert(asset.folder.clone());
             let waveform_json =
                 serde_json::to_string(&asset.waveform_peaks).unwrap_or_else(|_| "[]".to_string());
             tx.execute(
@@ -218,6 +250,56 @@ impl CallistoDatabase {
                     asset.folder,
                     waveform_json,
                 ],
+            )?;
+
+            tx.execute(
+                r#"
+                INSERT INTO media_metadata (
+                    asset_id, container_format, video_codec, audio_codec,
+                    pixel_format, duration_secs, width, height,
+                    audio_channels, sample_rate, bitrate_kbps
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                ON CONFLICT(asset_id) DO UPDATE SET
+                    container_format = excluded.container_format,
+                    video_codec = excluded.video_codec,
+                    audio_codec = excluded.audio_codec,
+                    pixel_format = excluded.pixel_format,
+                    duration_secs = excluded.duration_secs,
+                    width = excluded.width,
+                    height = excluded.height,
+                    audio_channels = excluded.audio_channels,
+                    sample_rate = excluded.sample_rate,
+                    bitrate_kbps = excluded.bitrate_kbps
+                "#,
+                params![
+                    asset.id,
+                    asset.extension,
+                    asset.codec_name,
+                    if asset.audio_channels.is_some() {
+                        Some("pcm_or_aac")
+                    } else {
+                        None
+                    },
+                    asset.pixel_format,
+                    asset.duration_secs,
+                    asset.width,
+                    asset.height,
+                    asset.audio_channels,
+                    asset.sample_rate,
+                    asset.bitrate_kbps,
+                ],
+            )?;
+        }
+
+        for folder_name in discovered_folders {
+            let folder_id = format!("folder-{}-{}", project.metadata.id, folder_name.to_lowercase());
+            tx.execute(
+                r#"
+                INSERT INTO media_folders (id, project_id, name, parent_folder, created_at)
+                VALUES (?1, ?2, ?3, NULL, ?4)
+                ON CONFLICT(id) DO NOTHING
+                "#,
+                params![folder_id, project.metadata.id, folder_name, now],
             )?;
         }
 
@@ -546,9 +628,245 @@ impl CallistoDatabase {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         conn.execute("DELETE FROM cache_entries", [])?;
+        conn.execute("DELETE FROM thumbnail_references", [])?;
+        conn.execute("DELETE FROM waveform_references", [])?;
+        conn.execute("DELETE FROM proxy_references", [])?;
         Ok(CacheCleanupReport {
             entries_removed: count as usize,
             bytes_freed: bytes as u64,
         })
+    }
+
+    pub fn record_thumbnail_reference(&self, thumb: &ThumbnailReference) -> DbResult<()> {
+        let now = Utc::now().to_rfc3339();
+        {
+            let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+            conn.execute(
+                r#"
+                INSERT INTO thumbnail_references (
+                    id, asset_id, source_fingerprint, size_preset, width, height,
+                    file_path, size_bytes, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                ON CONFLICT(id) DO UPDATE SET
+                    file_path = excluded.file_path,
+                    size_bytes = excluded.size_bytes,
+                    created_at = excluded.created_at
+                "#,
+                params![
+                    thumb.id,
+                    thumb.asset_id,
+                    thumb.source_fingerprint,
+                    thumb.size_preset,
+                    thumb.width,
+                    thumb.height,
+                    thumb.file_path,
+                    thumb.size_bytes as i64,
+                    now,
+                ],
+            )?;
+        }
+        self.record_cache_entry(
+            &thumb.id,
+            "Thumbnail",
+            &thumb.source_fingerprint,
+            &thumb.file_path,
+            thumb.size_bytes,
+        )
+    }
+
+    pub fn record_waveform_reference(&self, wave: &WaveformReference) -> DbResult<()> {
+        let now = Utc::now().to_rfc3339();
+        let peaks_json = serde_json::to_string(&wave.peaks)?;
+        {
+            let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+            conn.execute(
+                r#"
+                INSERT INTO waveform_references (
+                    id, asset_id, source_fingerprint, bucket_count,
+                    file_path, peaks_json, size_bytes, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                ON CONFLICT(id) DO UPDATE SET
+                    file_path = excluded.file_path,
+                    peaks_json = excluded.peaks_json,
+                    size_bytes = excluded.size_bytes,
+                    created_at = excluded.created_at
+                "#,
+                params![
+                    wave.id,
+                    wave.asset_id,
+                    wave.source_fingerprint,
+                    wave.bucket_count as i64,
+                    wave.file_path,
+                    peaks_json,
+                    wave.size_bytes as i64,
+                    now,
+                ],
+            )?;
+        }
+        self.record_cache_entry(
+            &wave.id,
+            "Waveform",
+            &wave.source_fingerprint,
+            &wave.file_path,
+            wave.size_bytes,
+        )
+    }
+
+    pub fn record_proxy_reference(&self, proxy: &ProxyReference) -> DbResult<()> {
+        let now = Utc::now().to_rfc3339();
+        {
+            let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+            conn.execute(
+                r#"
+                INSERT INTO proxy_references (
+                    id, asset_id, source_fingerprint, quality_preset, width, height,
+                    file_path, size_bytes, status, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                ON CONFLICT(id) DO UPDATE SET
+                    file_path = excluded.file_path,
+                    size_bytes = excluded.size_bytes,
+                    status = excluded.status,
+                    created_at = excluded.created_at
+                "#,
+                params![
+                    proxy.id,
+                    proxy.asset_id,
+                    proxy.source_fingerprint,
+                    proxy.quality_preset,
+                    proxy.width,
+                    proxy.height,
+                    proxy.file_path,
+                    proxy.size_bytes as i64,
+                    format!("{:?}", proxy.status),
+                    now,
+                ],
+            )?;
+        }
+        self.record_cache_entry(
+            &proxy.id,
+            "Proxy",
+            &proxy.source_fingerprint,
+            &proxy.file_path,
+            proxy.size_bytes,
+        )
+    }
+
+    pub fn create_media_folder(
+        &self,
+        project_id: &str,
+        name: &str,
+        parent_folder: Option<&str>,
+    ) -> DbResult<MediaFolderRecord> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let trimmed = name.trim();
+        let id = format!("folder-{}-{}", project_id, trimmed.to_lowercase());
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            r#"
+            INSERT INTO media_folders (id, project_id, name, parent_folder, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                parent_folder = excluded.parent_folder
+            "#,
+            params![id, project_id, trimmed, parent_folder, now],
+        )?;
+        Ok(MediaFolderRecord {
+            id,
+            project_id: project_id.to_string(),
+            name: trimmed.to_string(),
+            parent_folder: parent_folder.map(|s| s.to_string()),
+            created_at: now,
+        })
+    }
+
+    pub fn list_media_folders(&self, project_id: &str) -> DbResult<Vec<MediaFolderRecord>> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT id, project_id, name, parent_folder, created_at
+            FROM media_folders
+            WHERE project_id = ?1
+            ORDER BY name ASC
+            "#,
+        )?;
+        let rows = stmt.query_map(params![project_id], |row| {
+            Ok(MediaFolderRecord {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                name: row.get(2)?,
+                parent_folder: row.get(3)?,
+                created_at: row.get(4)?,
+            })
+        })?;
+        let mut list = Vec::new();
+        for r in rows {
+            list.push(r?);
+        }
+        Ok(list)
+    }
+
+    pub fn record_import_job(&self, job: &ImportJobRecord) -> DbResult<()> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        conn.execute(
+            r#"
+            INSERT INTO import_jobs (
+                id, project_id, total_files, imported_files, duplicate_files,
+                failed_files, status, error_message, created_at, completed_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            ON CONFLICT(id) DO UPDATE SET
+                imported_files = excluded.imported_files,
+                duplicate_files = excluded.duplicate_files,
+                failed_files = excluded.failed_files,
+                status = excluded.status,
+                error_message = excluded.error_message,
+                completed_at = excluded.completed_at
+            "#,
+            params![
+                job.id,
+                job.project_id,
+                job.total_files as i64,
+                job.imported_files as i64,
+                job.duplicate_files as i64,
+                job.failed_files as i64,
+                job.status,
+                job.error_message,
+                job.created_at,
+                job.completed_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_import_jobs(&self, project_id: &str) -> DbResult<Vec<ImportJobRecord>> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT id, project_id, total_files, imported_files, duplicate_files,
+                   failed_files, status, error_message, created_at, completed_at
+            FROM import_jobs
+            WHERE project_id = ?1
+            ORDER BY created_at DESC
+            "#,
+        )?;
+        let rows = stmt.query_map(params![project_id], |row| {
+            Ok(ImportJobRecord {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                total_files: row.get::<_, i64>(2)? as usize,
+                imported_files: row.get::<_, i64>(3)? as usize,
+                duplicate_files: row.get::<_, i64>(4)? as usize,
+                failed_files: row.get::<_, i64>(5)? as usize,
+                status: row.get(6)?,
+                error_message: row.get(7)?,
+                created_at: row.get(8)?,
+                completed_at: row.get(9)?,
+            })
+        })?;
+        let mut list = Vec::new();
+        for r in rows {
+            list.push(r?);
+        }
+        Ok(list)
     }
 }

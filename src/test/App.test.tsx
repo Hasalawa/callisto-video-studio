@@ -224,6 +224,45 @@ describe('Callisto Video Studio — Phase 1-3 Verification Suite', () => {
         screen.getByText('Source Monitor: Callisto_Studio_Reel_1080p.mp4')
       ).toBeInTheDocument();
     });
+
+    // Verify Phase 2 batch import, duplicate detection, rename label, custom folder bin, and non-destructive removal
+    await useProjectStore
+      .getState()
+      .importMediaBatch(
+        [
+          'D:/CallistoSampleMedia/Callisto_Studio_Reel_1080p.mp4', // duplicate
+          'D:/CallistoSampleMedia/New_Drone_Shot.mkv',
+          'D:/CallistoSampleMedia/Unsupported_Archive.zip', // unsupported
+        ],
+        'B-Roll'
+      );
+    const report = useProjectStore.getState().lastImportReport!;
+    expect(report.imported_count).toBe(1);
+    expect(report.duplicate_count).toBe(1);
+    expect(report.failed_count).toBe(1);
+
+    const droneAsset = useProjectStore
+      .getState()
+      .project.media_assets.find((a) => a.name === 'New_Drone_Shot.mkv')!;
+    expect(droneAsset).toBeDefined();
+
+    await useProjectStore
+      .getState()
+      .renameMediaAssetLabel(droneAsset.id, 'Aerial Master 4K.mkv');
+    expect(
+      useProjectStore
+        .getState()
+        .project.media_assets.find((a) => a.id === droneAsset.id)?.name
+    ).toBe('Aerial Master 4K.mkv');
+
+    await useProjectStore
+      .getState()
+      .removeMediaAssetsFromLibrary([droneAsset.id]);
+    expect(
+      useProjectStore
+        .getState()
+        .project.media_assets.find((a) => a.id === droneAsset.id)
+    ).toBeUndefined();
   });
 
   it('executes Phase 3 timeline calculations: magnetic snapping, frame-accurate trim, move, slip, roll edit, ripple delete, markers, and clip grouping with undo/redo', async () => {

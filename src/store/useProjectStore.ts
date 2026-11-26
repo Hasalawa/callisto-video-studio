@@ -6,6 +6,7 @@ import {
 } from '../services/ipc';
 import {
   BackupInfo,
+  BatchImportReport,
   CacheStats,
   ChromaKeyConfig,
   Clip,
@@ -16,6 +17,7 @@ import {
   MaskShapeKind,
   MotionGraphicShape,
   ProjectDocument,
+  ProxyQualityPreset,
   RecentProjectRecord,
   SceneCutBoundary,
   SilenceInterval,
@@ -33,6 +35,10 @@ interface ProjectState {
   selectedTrackId: string | null;
   clipboardClip: Clip | null;
   previewAssetId: string | null;
+  selectedAssetIds: string[];
+  customMediaFolders: string[];
+  proxyQualityPreset: ProxyQualityPreset;
+  lastImportReport: BatchImportReport | null;
   activeMediaFolder: string;
   backgroundTasksCount: number;
   cacheStats: CacheStats | null;
@@ -65,8 +71,19 @@ interface ProjectState {
   createSnapshot: () => Promise<void>;
   renameActiveProject: (newName: string) => Promise<void>;
   importMediaFile: (filePath: string) => Promise<void>;
+  importMediaBatch: (filePaths: string[], targetFolder?: string) => Promise<void>;
+  importMediaFolder: (folderPath: string, targetFolder?: string) => Promise<void>;
+  cancelActiveMediaOperation: () => Promise<void>;
   loadVerifiedSampleMedia: () => Promise<void>;
-  generateProxyForAsset: (assetId: string) => Promise<void>;
+  generateProxyForAsset: (assetId: string, quality?: ProxyQualityPreset) => Promise<void>;
+  toggleProjectProxyEnabled: () => void;
+  setProxyQualityPreset: (quality: ProxyQualityPreset) => void;
+  renameMediaAssetLabel: (assetId: string, newName: string) => Promise<void>;
+  removeMediaAssetsFromLibrary: (assetIds: string[]) => Promise<void>;
+  toggleAssetSelection: (assetId: string, multiSelect?: boolean) => void;
+  clearAssetSelection: () => void;
+  addCustomMediaFolder: (folderName: string) => void;
+  recoverProjectCache: () => Promise<void>;
   moveAssetToFolder: (assetId: string, folder: string) => Promise<void>;
   setActiveMediaFolder: (folder: string) => void;
   setPreviewAssetId: (assetId: string | null) => void;
@@ -172,6 +189,10 @@ export const useProjectStore = create<ProjectState>((set, get) => {
     selectedTrackId: initialProject.sequences[0]?.tracks[2]?.id ?? null,
     clipboardClip: null,
     previewAssetId: null,
+    selectedAssetIds: [],
+    customMediaFolders: ['Video', 'Audio', 'Images', 'B-Roll', 'VFX'],
+    proxyQualityPreset: 'Half',
+    lastImportReport: null,
     activeMediaFolder: 'ALL',
     backgroundTasksCount: 0,
     cacheStats: null,
@@ -427,10 +448,15 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       }
     },
 
-    generateProxyForAsset: async (assetId) => {
+    generateProxyForAsset: async (assetId, quality) => {
+      const targetQuality = quality ?? get().proxyQualityPreset;
       set((s) => ({ backgroundTasksCount: s.backgroundTasksCount + 1 }));
       try {
-        const updated = await CallistoIPC.generateAssetProxy(get().project, assetId);
+        const updated = await CallistoIPC.generateAssetProxy(
+          get().project,
+          assetId,
+          targetQuality
+        );
         const cacheStats = await CallistoIPC.getCacheStatistics();
         set((s) => ({
           project: updated,
@@ -439,12 +465,198 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         }));
         useNotificationStore
           .getState()
-          .pushNotification('success', 'Proxy Generated', 'Quarter-resolution proxy ready in cache');
+          .pushNotification(
+            'success',
+            'Proxy Generated',
+            `${targetQuality} resolution proxy ready in cache`
+          );
       } catch (err) {
         set((s) => ({ backgroundTasksCount: Math.max(0, s.backgroundTasksCount - 1) }));
         useNotificationStore
           .getState()
           .pushNotification('error', 'Proxy Generation Failed', String(err));
+      }
+    },
+
+    importMediaBatch: async (filePaths, targetFolder) => {
+      if (filePaths.length === 0) return;
+      set((s) => ({ backgroundTasksCount: s.backgroundTasksCount + 1 }));
+      try {
+        pushUndoState(get().project);
+        const res = await CallistoIPC.importMediaBatch(
+          get().project,
+          filePaths,
+          targetFolder
+        );
+        const cacheStats = await CallistoIPC.getCacheStatistics();
+        set((s) => ({
+          project: res.project,
+          lastImportReport: res.report,
+          cacheStats,
+          backgroundTasksCount: Math.max(0, s.backgroundTasksCount - 1),
+        }));
+        const { imported_count, duplicate_count, failed_count } = res.report;
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            failed_count > 0 ? 'warning' : 'success',
+            'Batch Media Import Complete',
+            `Imported ${imported_count}, Duplicates skipped ${duplicate_count}, Failed ${failed_count}`
+          );
+      } catch (err) {
+        set((s) => ({ backgroundTasksCount: Math.max(0, s.backgroundTasksCount - 1) }));
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Batch Import Failed', String(err));
+      }
+    },
+
+    importMediaFolder: async (folderPath, targetFolder) => {
+      set((s) => ({ backgroundTasksCount: s.backgroundTasksCount + 1 }));
+      try {
+        pushUndoState(get().project);
+        const res = await CallistoIPC.importMediaFolder(
+          get().project,
+          folderPath,
+          targetFolder
+        );
+        const cacheStats = await CallistoIPC.getCacheStatistics();
+        set((s) => ({
+          project: res.project,
+          lastImportReport: res.report,
+          cacheStats,
+          backgroundTasksCount: Math.max(0, s.backgroundTasksCount - 1),
+        }));
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'success',
+            'Folder Import Complete',
+            `Imported ${res.report.imported_count} media files from folder`
+          );
+      } catch (err) {
+        set((s) => ({ backgroundTasksCount: Math.max(0, s.backgroundTasksCount - 1) }));
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Folder Import Failed', String(err));
+      }
+    },
+
+    cancelActiveMediaOperation: async () => {
+      await CallistoIPC.cancelMediaOperation();
+      set({ backgroundTasksCount: 0 });
+      useNotificationStore
+        .getState()
+        .pushNotification('info', 'Operation Cancelled', 'Cancelled active media background task');
+    },
+
+    toggleProjectProxyEnabled: () => {
+      const current = get().project;
+      const nextEnabled = !current.settings.proxy_enabled;
+      set({
+        project: {
+          ...current,
+          metadata: { ...current.metadata, dirty: true, updated_at: new Date().toISOString() },
+          settings: { ...current.settings, proxy_enabled: nextEnabled },
+        },
+      });
+      useNotificationStore
+        .getState()
+        .pushNotification(
+          'info',
+          nextEnabled ? 'Proxy Playback Enabled' : 'Original Media Playback Active',
+          nextEnabled
+            ? 'Using cached editing proxies when available, with automatic fallback to original media'
+            : 'Using full-resolution original media files'
+        );
+    },
+
+    setProxyQualityPreset: (quality) => set({ proxyQualityPreset: quality }),
+
+    renameMediaAssetLabel: async (assetId, newName) => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.renameMediaAsset(get().project, assetId, newName);
+        set({ project: updated });
+        useNotificationStore
+          .getState()
+          .pushNotification('success', 'Asset Renamed', `Renamed library label to '${newName.trim()}'`);
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Rename Asset Failed', String(err));
+      }
+    },
+
+    removeMediaAssetsFromLibrary: async (assetIds) => {
+      if (assetIds.length === 0) return;
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.removeMediaAssets(get().project, assetIds);
+        const idSet = new Set(assetIds);
+        set((s) => ({
+          project: updated,
+          selectedAssetIds: s.selectedAssetIds.filter((id) => !idSet.has(id)),
+          previewAssetId: s.previewAssetId && idSet.has(s.previewAssetId) ? null : s.previewAssetId,
+        }));
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'info',
+            'Removed from Library',
+            `Removed ${assetIds.length} item(s) from project library (original files on disk preserved)`
+          );
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Remove Asset Failed', String(err));
+      }
+    },
+
+    toggleAssetSelection: (assetId, multiSelect = false) =>
+      set((s) => {
+        if (!multiSelect) {
+          return { selectedAssetIds: [assetId] };
+        }
+        const exists = s.selectedAssetIds.includes(assetId);
+        return {
+          selectedAssetIds: exists
+            ? s.selectedAssetIds.filter((id) => id !== assetId)
+            : [...s.selectedAssetIds, assetId],
+        };
+      }),
+
+    clearAssetSelection: () => set({ selectedAssetIds: [] }),
+
+    addCustomMediaFolder: (folderName) => {
+      const trimmed = folderName.trim();
+      if (!trimmed) return;
+      set((s) => ({
+        customMediaFolders: s.customMediaFolders.includes(trimmed)
+          ? s.customMediaFolders
+          : [...s.customMediaFolders, trimmed],
+        activeMediaFolder: trimmed,
+      }));
+    },
+
+    recoverProjectCache: async () => {
+      try {
+        const { project: recovered, report } = await CallistoIPC.recoverProjectMediaCache(
+          get().project
+        );
+        const cacheStats = await CallistoIPC.getCacheStatistics();
+        set({ project: recovered, cacheStats });
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'info',
+            'Media Cache Verified',
+            `Verified ${report.thumbnails_verified} thumbnails, regenerated ${report.thumbnails_regenerated}`
+          );
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Cache Recovery Error', String(err));
       }
     },
 

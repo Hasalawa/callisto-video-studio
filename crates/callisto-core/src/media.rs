@@ -80,6 +80,18 @@ impl MediaAsset {
     pub const SUPPORTED_IMAGE_EXTENSIONS: &'static [&'static str] =
         &["png", "jpeg", "jpg", "webp", "bmp"];
 
+    /// Renames the display label of a media asset in the library without modifying the physical file on disk.
+    pub fn rename_display_label(&mut self, new_label: impl Into<String>) -> CallistoResult<()> {
+        let trimmed = new_label.into().trim().to_string();
+        if trimmed.is_empty() {
+            return Err(CallistoError::ValidationError(
+                "Media asset display name cannot be empty".to_string(),
+            ));
+        }
+        self.name = trimmed;
+        Ok(())
+    }
+
     pub fn classify_extension(ext: &str) -> CallistoResult<MediaKind> {
         let lower = ext.trim().trim_start_matches('.').to_ascii_lowercase();
         if Self::SUPPORTED_VIDEO_EXTENSIONS.contains(&lower.as_str()) {

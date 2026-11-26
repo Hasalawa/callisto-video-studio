@@ -10,6 +10,7 @@ pub struct AppState {
     pub default_projects_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub export_cancel_tokens: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    pub media_cancel_token: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -35,6 +36,7 @@ impl AppState {
             default_projects_dir: projects_dir,
             cache_dir,
             export_cancel_tokens: Arc::new(Mutex::new(HashMap::new())),
+            media_cancel_token: Arc::new(AtomicBool::new(false)),
         })
     }
 }

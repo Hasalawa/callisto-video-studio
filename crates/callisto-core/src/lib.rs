@@ -3,6 +3,7 @@ pub mod command;
 pub mod error;
 pub mod media;
 pub mod media_processor;
+pub mod media_services;
 pub mod plugin;
 pub mod project;
 pub mod release;
@@ -21,6 +22,13 @@ pub use media::{MediaAsset, MediaKind, MissingMediaReport, ProxyStatus};
 pub use media_processor::{
     build_minimal_isobmff_mp4, build_valid_pcm_wav, extract_waveform_peaks, generate_proxy_media,
     generate_thumbnail_png, probe_media_file, ProbedMediaMetadata,
+};
+pub use media_services::{
+    BatchImportReport, CacheRecoveryReport, ImportFileResult, ImportItemOutcome,
+    ImportProgressEvent, MediaCacheService, MediaImporter, MediaMetadataService,
+    MediaValidationService, MetadataExtractionStrategy, ProxyGenerator, ProxyQualityPreset,
+    ProxyReference, ThumbnailGenerator, ThumbnailReference, ThumbnailSizePreset,
+    WaveformGenerator, WaveformReference,
 };
 pub use plugin::{PluginCategory, PluginManifest, PluginPermission};
 pub use project::{
@@ -855,5 +863,199 @@ mod tests {
             ..untrusted_native
         };
         assert!(verified_plugin.validate().is_ok());
+    }
+
+    #[test]
+    fn test_phase2_modular_services_all_formats_duplicates_thumbnails_waveforms_proxy_cancellation_and_cache_recovery() {
+        use std::path::PathBuf;
+        use std::sync::atomic::AtomicBool;
+        let dir = tempdir().expect("tempdir");
+        let media_dir = dir.path().join("media_pool");
+        let cache_dir = dir.path().join("cache");
+        fs::create_dir_all(&media_dir).unwrap();
+        fs::create_dir_all(&cache_dir).unwrap();
+
+        // 1. Create physical files for all supported Video, Audio, and Image formats
+        let mp4_path = media_dir.join("clip_a.mp4");
+        let mov_path = media_dir.join("clip_b.mov");
+        let mkv_path = media_dir.join("clip_c.mkv");
+        let webm_path = media_dir.join("clip_d.webm");
+        let avi_path = media_dir.join("clip_e.avi");
+        fs::write(&mp4_path, build_minimal_isobmff_mp4(1920, 1080, 150)).unwrap();
+        fs::write(&mov_path, build_minimal_isobmff_mp4(1280, 720, 90)).unwrap();
+        fs::write(&mkv_path, [0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+        fs::write(&webm_path, [0x1A, 0x45, 0xDF, 0xA3, 9, 10, 11, 12, 13, 14]).unwrap();
+        fs::write(&avi_path, b"RIFF\x24\x00\x00\x00AVI LIST\x00\x00\x00\x00").unwrap();
+
+        let wav_path = media_dir.join("audio_a.wav");
+        let mp3_path = media_dir.join("audio_b.mp3");
+        let aac_path = media_dir.join("audio_c.aac");
+        let flac_path = media_dir.join("audio_d.flac");
+        let ogg_path = media_dir.join("audio_e.ogg");
+        fs::write(&wav_path, build_valid_pcm_wav(48000, 120)).unwrap();
+        fs::write(&mp3_path, b"ID3\x04\x00\x00\x00\x00\x00\x00MPEG_AUDIO_PAYLOAD_DATA").unwrap();
+        fs::write(&aac_path, b"\xFF\xF1\x50\x80\x02\x1F\xFC_AAC_ADTS_FRAME_PAYLOAD").unwrap();
+        fs::write(&flac_path, b"fLaC\x00\x00\x00\x22_FLAC_STREAMINFO_PAYLOAD").unwrap();
+        fs::write(&ogg_path, b"OggS\x00\x02\x00\x00\x00\x00_OGG_VORBIS_PAYLOAD").unwrap();
+
+        let bmp_path = media_dir.join("image_a.bmp");
+        let mut bmp_bytes = vec![0u8; 64];
+        bmp_bytes[0..2].copy_from_slice(b"BM");
+        bmp_bytes[18..22].copy_from_slice(&640i32.to_le_bytes());
+        bmp_bytes[22..26].copy_from_slice(&360i32.to_le_bytes());
+        fs::write(&bmp_path, &bmp_bytes).unwrap();
+
+        let jpg_path = media_dir.join("image_b.jpg");
+        fs::write(
+            &jpg_path,
+            [
+                0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0xFF, 0xD9,
+            ],
+        )
+        .unwrap();
+
+        let webp_path = media_dir.join("image_c.webp");
+        fs::write(&webp_path, b"RIFF\x14\x00\x00\x00WEBPVP8 \x08\x00\x00\x00").unwrap();
+
+        // Also create an invalid/unsupported file (.exe) and a corrupted empty file
+        let invalid_ext_path = media_dir.join("malware.exe");
+        fs::write(&invalid_ext_path, b"MZ_INVALID").unwrap();
+        let empty_mp4_path = media_dir.join("corrupted_zero.mp4");
+        fs::write(&empty_mp4_path, b"").unwrap();
+
+        let mut project =
+            ProjectDocument::new("Phase 2 Full Suite", ProjectSettings::default()).unwrap();
+        let cancel_flag = AtomicBool::new(false);
+
+        // 2. Folder import discovers all 13 valid media files in media_dir (and ignores .exe)
+        let folder_report = MediaImporter::import_folder(
+            &mut project,
+            &media_dir,
+            Some("B-Roll"),
+            &cache_dir,
+            &cancel_flag,
+            |_| {},
+        )
+        .expect("import folder");
+        // 13 valid files imported, 1 corrupted zero-byte MP4 failed
+        assert_eq!(folder_report.imported_count, 13);
+        assert_eq!(folder_report.failed_count, 1);
+        assert_eq!(project.media_assets.len(), 13);
+
+        // 3. Test Duplicate Detection + Unsupported Format in batch import
+        let batch_report = MediaImporter::import_files(
+            &mut project,
+            &[mp4_path.clone(), invalid_ext_path.clone()],
+            None,
+            &cache_dir,
+            &cancel_flag,
+            |_| {},
+        );
+        assert_eq!(batch_report.imported_count, 0);
+        assert_eq!(batch_report.duplicate_count, 1);
+        assert_eq!(batch_report.failed_count, 1);
+        assert_eq!(
+            batch_report.results[0].outcome,
+            ImportItemOutcome::DuplicateSkipped
+        );
+        assert_eq!(
+            batch_report.results[1].outcome,
+            ImportItemOutcome::UnsupportedFormat
+        );
+
+        // 4. Test Multi-Size Thumbnail Generation & Cache Hit Reuse
+        let mut first_asset = project.media_assets[0].clone();
+        let thumb_small_1 = ThumbnailGenerator::ensure_thumbnail(
+            &mut first_asset,
+            ThumbnailSizePreset::Small,
+            &cache_dir,
+        )
+        .expect("small thumb 1");
+        let thumb_small_2 = ThumbnailGenerator::ensure_thumbnail(
+            &mut first_asset,
+            ThumbnailSizePreset::Small,
+            &cache_dir,
+        )
+        .expect("small thumb 2 (cache hit)");
+        assert!(thumb_small_2.from_cache);
+        assert_eq!(thumb_small_1.file_path, thumb_small_2.file_path);
+
+        let thumb_large = ThumbnailGenerator::ensure_thumbnail(
+            &mut first_asset,
+            ThumbnailSizePreset::Large,
+            &cache_dir,
+        )
+        .expect("large thumb");
+        assert_eq!(thumb_large.width, 640);
+        assert_eq!(thumb_large.height, 360);
+
+        // 5. Test Waveform Generation & Disk Cache Hit
+        let wav_asset = project
+            .media_assets
+            .iter_mut()
+            .find(|a| a.extension == "wav")
+            .unwrap();
+        let wave_1 = WaveformGenerator::ensure_waveform(wav_asset, 64, &cache_dir).unwrap();
+        assert_eq!(wave_1.peaks.len(), 64);
+        let wave_2 = WaveformGenerator::ensure_waveform(wav_asset, 64, &cache_dir).unwrap();
+        assert!(wave_2.from_cache);
+
+        // 6. Test Proxy Generation with Configurable Quality + Cancellation + Automatic Fallback
+        let video_asset = project
+            .media_assets
+            .iter_mut()
+            .find(|a| a.extension == "mp4")
+            .unwrap();
+        let proxy_ref = ProxyGenerator::generate_proxy_with_options(
+            video_asset,
+            ProxyQualityPreset::Quarter,
+            &cache_dir,
+            &cancel_flag,
+            |_, _| {},
+        )
+        .expect("quarter proxy");
+        assert_eq!(proxy_ref.quality_preset, "Quarter");
+        assert_eq!(video_asset.proxy_status, ProxyStatus::Ready);
+
+        // When proxy_enabled = true, playback resolves to proxy; when proxy file is deleted, falls back to original
+        let resolved_proxy = ProxyGenerator::resolve_playback_path(video_asset, true);
+        assert_eq!(resolved_proxy, proxy_ref.file_path);
+
+        // Test cancellation during proxy generation on a separate asset
+        let mut cancel_test_asset = video_asset.clone();
+        let cancelled_flag = AtomicBool::new(true);
+        assert!(ProxyGenerator::generate_proxy_with_options(
+            &mut cancel_test_asset,
+            ProxyQualityPreset::Standard720p,
+            &cache_dir,
+            &cancelled_flag,
+            |_, _| {},
+        )
+        .is_err());
+        assert_eq!(cancel_test_asset.proxy_status, ProxyStatus::None);
+
+        // 7. Test Cache Invalidation & MediaCacheService Recovery
+        ThumbnailGenerator::invalidate_for_asset(&video_asset.id, &cache_dir).unwrap();
+        fs::remove_file(&proxy_ref.file_path).unwrap();
+
+        let recovery =
+            MediaCacheService::verify_and_recover_project_cache(&mut project, &cache_dir)
+                .expect("cache recovery");
+        assert!(recovery.thumbnails_regenerated >= 1);
+        assert_eq!(recovery.proxies_reset_to_original, 1);
+
+        // 8. Test Rename Display Label & Non-Destructive Removal from Library (preserving original file on disk)
+        let target_id = project.media_assets[0].id.clone();
+        let target_disk_path = PathBuf::from(&project.media_assets[0].absolute_path);
+        project.media_assets[0]
+            .rename_display_label("Director Select Take 1")
+            .unwrap();
+        assert_eq!(project.media_assets[0].name, "Director Select Take 1");
+
+        let removed_count = project.remove_media_assets_from_library(&[target_id]);
+        assert_eq!(removed_count, 1);
+        assert_eq!(project.media_assets.len(), 12);
+        // Critical: original user file on disk MUST still exist
+        assert!(target_disk_path.exists());
     }
 }
