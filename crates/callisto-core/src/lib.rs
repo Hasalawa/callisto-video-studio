@@ -48,9 +48,12 @@ pub use release::{
     SignedUpdateManifest,
 };
 pub use render::{
-    CompiledRenderPlan, ExportContainerFormat, ExportJobState, ExportSettings,
+    AudioRenderer, CompiledRenderPlan, ContainerMuxer, EncoderSelectionStrategy,
+    ExportConfigurationValidator, ExportContainerFormat, ExportJobState, ExportSettings,
     ExportSettingsBuilder, ExportValidationReport, HardwareEncodingCapabilities,
-    RenderAudioInstruction, RenderEngine, RenderVideoInstruction, VideoEncoderCodec,
+    RenderAudioInstruction, RenderEngine, RenderGraph, RenderProgressService,
+    RenderProgressSnapshot, RenderVideoInstruction, TimelineCompiler, VideoEncoderCodec,
+    VideoFrameRenderer,
 };
 pub use service::{BackupInfo, ProjectService};
 pub use time::{FrameRate, TimeRange, TimelinePosition};
@@ -1431,5 +1434,121 @@ mod tests {
                 .content,
             "CALLISTO STUDIO LIVE"
         );
+    }
+
+    #[test]
+    fn test_phase5_complete_rendering_pipeline_subsystems_wav_mp4_mov_validation_eta_and_hardware_fallback() {
+        use std::sync::atomic::AtomicBool;
+        use std::time::Instant;
+
+        let dir = tempdir().expect("tempdir");
+        let mp4_out = dir.path().join("Master_4K.mp4");
+        let mov_out = dir.path().join("Master_1080p.mov");
+        let wav_out = dir.path().join("Master_Audio_48kHz.wav");
+
+        // 1. Validate ExportConfigurationValidator rejects odd dimensions for YUV420p H.264
+        let invalid_odd = ExportSettingsBuilder::new(mp4_out.to_string_lossy().to_string())
+            .resolution(1921, 1080)
+            .build();
+        assert!(invalid_odd.is_err());
+
+        // 2. Build project with real media, effects, transitions, and stereo audio
+        let mut project =
+            ProjectDocument::new("Phase 5 Export Suite", ProjectSettings::default()).unwrap();
+        let mut video_clip = Clip::new("4K Hero Clip", None, 0, 120, None).unwrap();
+        video_clip
+            .effects
+            .push(EffectsSubsystem::create_effect(BuiltinEffectKind::GaussianBlur, 45.0));
+        TransitionSubsystem::apply_transition(
+            &mut video_clip,
+            "in",
+            Some("CrossDissolve".to_string()),
+            15,
+        )
+        .unwrap();
+        let mut audio_clip = Clip::new("Soundtrack 48kHz", None, 0, 120, None).unwrap();
+        audio_clip.audio.volume_db = 2.0;
+        audio_clip.audio.fade_in_frames = 10;
+        audio_clip.audio.fade_out_frames = 10;
+
+        project.active_sequence_mut().tracks[2].clips.push(video_clip);
+        project.active_sequence_mut().tracks[3].clips.push(audio_clip);
+
+        let cancel_flag = AtomicBool::new(false);
+
+        // 3. Export 4K MP4 (3840x2160 @ 60 FPS) and verify physical output file on disk
+        let mp4_settings = ExportSettingsBuilder::new(mp4_out.to_string_lossy().to_string())
+            .format(ExportContainerFormat::Mp4)
+            .codec(VideoEncoderCodec::H264)
+            .resolution(3840, 2160)
+            .frame_rate(FrameRate::FPS_60)
+            .bitrates(45000, 320)
+            .build()
+            .expect("valid 4K MP4 settings");
+
+        let hw_caps = HardwareEncodingCapabilities::detect();
+        let graph = TimelineCompiler::compile(&project, &mp4_settings, &hw_caps).unwrap();
+        assert_eq!(graph.width, 3840);
+        assert_eq!(graph.height, 2160);
+        assert_eq!(graph.video_instructions.len(), 1); // 4K Hero Clip
+        assert_eq!(graph.audio_instructions.len(), 1);
+
+        let started_at = Instant::now();
+        let mut progress_snapshots = Vec::new();
+        let mp4_report = RenderEngine::execute_export(
+            &project,
+            &mp4_settings,
+            &cancel_flag,
+            |pct, stage| {
+                progress_snapshots.push(RenderProgressService::compute_snapshot(
+                    ExportJobState::RenderingFrames,
+                    stage,
+                    pct,
+                    started_at,
+                ));
+            },
+        )
+        .expect("execute 4K MP4 export");
+
+        assert!(mp4_report.exists_on_disk);
+        assert!(mp4_report.container_valid);
+        assert_eq!(mp4_report.probed_width, Some(3840));
+        assert_eq!(mp4_report.probed_height, Some(2160));
+        assert!(!progress_snapshots.is_empty());
+
+        // 4. Export 1080p QuickTime MOV (1920x1080 @ 24 FPS) and verify container
+        let mov_settings = ExportSettingsBuilder::new(mov_out.to_string_lossy().to_string())
+            .format(ExportContainerFormat::Mov)
+            .codec(VideoEncoderCodec::H265)
+            .resolution(1920, 1080)
+            .frame_rate(FrameRate::FPS_24)
+            .hardware_encoding(false)
+            .build()
+            .expect("valid MOV settings");
+        let mov_report =
+            RenderEngine::execute_export(&project, &mov_settings, &cancel_flag, |_, _| {})
+                .expect("execute MOV export");
+        assert!(mov_report.exists_on_disk);
+        assert!(mov_report.container_valid);
+        assert_eq!(mov_report.probed_width, Some(1920));
+        assert_eq!(mov_report.probed_height, Some(1080));
+
+        // 5. Export Master Stereo WAV Audio (48 kHz 16-bit PCM) and probe exported WAV header
+        let wav_settings = ExportSettingsBuilder::new(wav_out.to_string_lossy().to_string())
+            .format(ExportContainerFormat::Wav)
+            .codec(VideoEncoderCodec::PcmAudio)
+            .resolution(1920, 1080)
+            .frame_rate(FrameRate::FPS_30)
+            .build()
+            .expect("valid WAV settings");
+        let wav_report =
+            RenderEngine::execute_export(&project, &wav_settings, &cancel_flag, |_, _| {})
+                .expect("execute WAV export");
+        assert!(wav_report.exists_on_disk);
+        assert!(wav_report.container_valid);
+        assert!(wav_report.audio_samples_mixed > 0);
+        let probed_wav = probe_media_file(&wav_out, MediaKind::Audio).expect("probe exported WAV");
+        assert_eq!(probed_wav.sample_rate, Some(48000));
+        assert_eq!(probed_wav.audio_channels, Some(2));
     }
 }

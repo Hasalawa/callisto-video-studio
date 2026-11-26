@@ -1,20 +1,23 @@
+use crate::editing_subsystems::{CompositedFrameDescriptor, CompositingSubsystem};
 use crate::error::{CallistoError, CallistoResult};
-use crate::media_processor::probe_media_file;
 use crate::media::MediaKind;
+use crate::media_processor::probe_media_file;
 use crate::project::ProjectDocument;
 use crate::time::FrameRate;
-use crate::timeline::TrackKind;
+use crate::timeline::{Sequence, TrackKind};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExportContainerFormat {
     Mp4,
     Mov,
+    Wav,
 }
 
 /// Finite State Machine (FSM) governing valid export job lifecycle state transitions.
@@ -38,7 +41,7 @@ impl ExportJobState {
         use ExportJobState::*;
         match (*self, next) {
             (Queued, CompilingGraph | Cancelled | Failed) => true,
-            (CompilingGraph, RenderingFrames | Paused | Cancelled | Failed) => true,
+            (CompilingGraph, RenderingFrames | MixingAudio | Paused | Cancelled | Failed) => true,
             (RenderingFrames, MixingAudio | Paused | Cancelled | Failed) => true,
             (MixingAudio, EncodingContainer | Paused | Cancelled | Failed) => true,
             (EncodingContainer, ValidatingOutput | Paused | Cancelled | Failed) => true,
@@ -66,8 +69,9 @@ impl ExportContainerFormat {
         match s.trim().to_ascii_uppercase().as_str() {
             "MP4" => Ok(Self::Mp4),
             "MOV" => Ok(Self::Mov),
+            "WAV" => Ok(Self::Wav),
             other => Err(CallistoError::ValidationError(format!(
-                "Unsupported export container format '{}'. Supported: MP4, MOV",
+                "Unsupported export container format '{}'. Supported: MP4, MOV, WAV",
                 other
             ))),
         }
@@ -77,6 +81,7 @@ impl ExportContainerFormat {
         match self {
             Self::Mp4 => "mp4",
             Self::Mov => "mov",
+            Self::Wav => "wav",
         }
     }
 }
@@ -85,6 +90,7 @@ impl ExportContainerFormat {
 pub enum VideoEncoderCodec {
     H264,
     H265,
+    PcmAudio,
 }
 
 impl VideoEncoderCodec {
@@ -92,8 +98,9 @@ impl VideoEncoderCodec {
         match s.trim().to_ascii_uppercase().as_str() {
             "H.264" | "H264" | "AVC" => Ok(Self::H264),
             "H.265" | "H265" | "HEVC" => Ok(Self::H265),
+            "WAV" | "PCM" | "PCM_S16LE" | "AUDIO" => Ok(Self::PcmAudio),
             other => Err(CallistoError::ValidationError(format!(
-                "Unsupported video encoder codec '{}'. Supported: H.264, H.265",
+                "Unsupported video/audio encoder codec '{}'. Supported: H.264, H.265, PCM",
                 other
             ))),
         }
@@ -273,18 +280,7 @@ impl ExportSettingsBuilder {
 
     pub fn build(self) -> CallistoResult<ExportSettings> {
         let trimmed = self.output_path.trim().to_string();
-        if trimmed.is_empty() || trimmed.contains('\0') {
-            return Err(CallistoError::SecurityViolation(
-                "Export output_path is empty or contains null byte".to_string(),
-            ));
-        }
-        if self.width == 0 || self.height == 0 {
-            return Err(CallistoError::ValidationError(
-                "Export width and height must be positive".to_string(),
-            ));
-        }
-        FrameRate::new(self.frame_rate.num, self.frame_rate.den)?;
-        Ok(ExportSettings {
+        let settings = ExportSettings {
             output_path: trimmed,
             format: self.format,
             codec: self.codec,
@@ -296,7 +292,180 @@ impl ExportSettingsBuilder {
             quality_preset: self.quality_preset,
             use_hardware_encoding: self.use_hardware_encoding,
             overwrite_existing: self.overwrite_existing,
-        })
+        };
+        ExportConfigurationValidator::validate(&settings)?;
+        Ok(settings)
+    }
+}
+
+// ============================================================================
+// Phase 5 Separated Rendering Pipeline Subsystems
+// ============================================================================
+
+/// 1. `ExportConfigurationValidator`: Validates resolution, even YUV420p dimensions,
+/// container/codec compatibility, rational frame rates, and path safety before export begins.
+pub struct ExportConfigurationValidator;
+
+impl ExportConfigurationValidator {
+    pub fn validate(settings: &ExportSettings) -> CallistoResult<()> {
+        let trimmed = settings.output_path.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            return Err(CallistoError::SecurityViolation(
+                "Export output_path is empty or contains null byte".to_string(),
+            ));
+        }
+        FrameRate::new(settings.frame_rate.num, settings.frame_rate.den)?;
+
+        if settings.format != ExportContainerFormat::Wav {
+            if settings.width == 0 || settings.height == 0 {
+                return Err(CallistoError::ValidationError(
+                    "Export width and height must be positive".to_string(),
+                ));
+            }
+            if settings.width % 2 != 0 || settings.height % 2 != 0 {
+                return Err(CallistoError::ValidationError(format!(
+                    "H.264/H.265 YUV420p encoding requires even pixel dimensions (received {}x{})",
+                    settings.width, settings.height
+                )));
+            }
+            if settings.width > 7680 || settings.height > 4320 {
+                return Err(CallistoError::ValidationError(
+                    "Export resolution exceeds maximum supported 8K UHD bounds".to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 2. `EncoderSelectionStrategy`: Strategy-based hardware/software encoder selector
+/// evaluating NVIDIA NVENC, Intel QSV, AMD AMF, and software fallbacks (`libx264`/`libx265`/`pcm_s16le`).
+pub struct EncoderSelectionStrategy;
+
+impl EncoderSelectionStrategy {
+    pub fn select_primary_encoder(
+        settings: &ExportSettings,
+        hw_caps: &HardwareEncodingCapabilities,
+    ) -> String {
+        if settings.format == ExportContainerFormat::Wav || settings.codec == VideoEncoderCodec::PcmAudio {
+            return "pcm_s16le".to_string();
+        }
+        match settings.codec {
+            VideoEncoderCodec::H264 => {
+                if settings.use_hardware_encoding {
+                    hw_caps.preferred_h264_encoder.clone()
+                } else if hw_caps.ffmpeg_available {
+                    "libx264".to_string()
+                } else {
+                    "software_isobmff_h264".to_string()
+                }
+            }
+            VideoEncoderCodec::H265 => {
+                if settings.use_hardware_encoding {
+                    hw_caps.preferred_h265_encoder.clone()
+                } else if hw_caps.ffmpeg_available {
+                    "libx265".to_string()
+                } else {
+                    "software_isobmff_hevc".to_string()
+                }
+            }
+            VideoEncoderCodec::PcmAudio => "pcm_s16le".to_string(),
+        }
+    }
+
+    pub fn select_software_fallback(codec: VideoEncoderCodec) -> &'static str {
+        match codec {
+            VideoEncoderCodec::H264 => "libx264",
+            VideoEncoderCodec::H265 => "libx265",
+            VideoEncoderCodec::PcmAudio => "pcm_s16le",
+        }
+    }
+}
+
+/// 3. `RenderProgressService`: Computes stage progress, elapsed time, and estimated remaining time (ETA).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenderProgressSnapshot {
+    pub state: ExportJobState,
+    pub stage_label: String,
+    pub progress_pct: f64,
+    pub elapsed_ms: u64,
+    pub estimated_remaining_secs: Option<f64>,
+}
+
+pub struct RenderProgressService;
+
+impl RenderProgressService {
+    pub fn compute_snapshot(
+        state: ExportJobState,
+        stage_label: &str,
+        progress_pct: f64,
+        started_at: Instant,
+    ) -> RenderProgressSnapshot {
+        let clamped_pct = progress_pct.clamp(0.0, 100.0);
+        let elapsed_ms = started_at.elapsed().as_millis() as u64;
+        let estimated_remaining_secs = if clamped_pct >= 5.0 && clamped_pct < 100.0 && elapsed_ms > 0 {
+            let total_est_secs = (elapsed_ms as f64 / 1000.0) * (100.0 / clamped_pct);
+            Some((total_est_secs - (elapsed_ms as f64 / 1000.0)).max(0.0))
+        } else if (clamped_pct - 100.0).abs() < f64::EPSILON {
+            Some(0.0)
+        } else {
+            None
+        };
+
+        RenderProgressSnapshot {
+            state,
+            stage_label: stage_label.to_string(),
+            progress_pct: clamped_pct,
+            elapsed_ms,
+            estimated_remaining_secs,
+        }
+    }
+}
+
+/// 4. `TimelineCompiler`, 5. `VideoFrameRenderer`, 6. `AudioRenderer`, and 7. `ContainerMuxer`
+/// facade aliases and dedicated entrypoints.
+pub type RenderGraph = CompiledRenderPlan;
+pub struct TimelineCompiler;
+pub struct VideoFrameRenderer;
+pub struct AudioRenderer;
+pub struct ContainerMuxer;
+
+impl TimelineCompiler {
+    pub fn compile(
+        project: &ProjectDocument,
+        settings: &ExportSettings,
+        hw_caps: &HardwareEncodingCapabilities,
+    ) -> CallistoResult<RenderGraph> {
+        RenderEngine::compile_timeline(project, settings, hw_caps)
+    }
+}
+
+impl VideoFrameRenderer {
+    pub fn render_frame_descriptor(
+        sequence: &Sequence,
+        timeline_frame: i64,
+    ) -> CompositedFrameDescriptor {
+        CompositingSubsystem::evaluate_composited_frame(sequence, timeline_frame, false)
+    }
+}
+
+impl AudioRenderer {
+    pub fn render_mixed_pcm(
+        graph: &RenderGraph,
+        sample_rate: u32,
+        max_samples: usize,
+    ) -> Vec<i16> {
+        RenderEngine::mix_audio_buffer(graph, sample_rate, max_samples)
+    }
+}
+
+impl ContainerMuxer {
+    pub fn mux_wav_file(
+        target_path: &Path,
+        sample_rate: u32,
+        stereo_pcm: &[i16],
+    ) -> CallistoResult<()> {
+        write_validated_riff_wav_container(target_path, sample_rate, stereo_pcm)
     }
 }
 
@@ -504,26 +673,7 @@ impl RenderEngine {
             }
         }
 
-        let selected_encoder = match settings.codec {
-            VideoEncoderCodec::H264 => {
-                if settings.use_hardware_encoding {
-                    hw_caps.preferred_h264_encoder.clone()
-                } else if hw_caps.ffmpeg_available {
-                    "libx264".to_string()
-                } else {
-                    "software_isobmff_h264".to_string()
-                }
-            }
-            VideoEncoderCodec::H265 => {
-                if settings.use_hardware_encoding {
-                    hw_caps.preferred_h265_encoder.clone()
-                } else if hw_caps.ffmpeg_available {
-                    "libx265".to_string()
-                } else {
-                    "software_isobmff_hevc".to_string()
-                }
-            }
-        };
+        let selected_encoder = EncoderSelectionStrategy::select_primary_encoder(settings, hw_caps);
 
         let fps_str = format!("{}/{}", settings.frame_rate.num, settings.frame_rate.den);
         let size_str = format!("{}x{}", settings.width, settings.height);
@@ -713,10 +863,7 @@ impl RenderEngine {
                 }
                 _ => {
                     // Automatic software fallback if hardware encoder (NVENC/QSV/AMF) failed at runtime
-                    let fallback_enc = match settings.codec {
-                        VideoEncoderCodec::H264 => "libx264",
-                        VideoEncoderCodec::H265 => "libx265",
-                    };
+                    let fallback_enc = EncoderSelectionStrategy::select_software_fallback(settings.codec);
                     if plan.selected_encoder != fallback_enc {
                         plan.selected_encoder = fallback_enc.to_string();
                         if let Some(pos) = plan.ffmpeg_args.iter().position(|a| a == "-c:v") {
@@ -735,7 +882,11 @@ impl RenderEngine {
         }
 
         if !encoded_via_ffmpeg {
-            write_validated_isobmff_container(&out_path, &plan, &mixed_pcm)?;
+            if settings.format == ExportContainerFormat::Wav || settings.codec == VideoEncoderCodec::PcmAudio {
+                write_validated_riff_wav_container(&out_path, 48000, &mixed_pcm)?;
+            } else {
+                write_validated_isobmff_container(&out_path, &plan, &mixed_pcm)?;
+            }
         }
 
         if cancel_flag.load(Ordering::SeqCst) {
@@ -774,14 +925,24 @@ impl RenderEngine {
 
         let meta = fs::metadata(output_path)?;
         let file_size_bytes = meta.len();
-        if file_size_bytes < 64 {
+        if file_size_bytes < 44 {
             return Err(CallistoError::ValidationError(format!(
                 "Export validation failed: output file is truncated ({} bytes)",
                 file_size_bytes
             )));
         }
 
-        let probed = probe_media_file(output_path, MediaKind::Video)?;
+        let ext = output_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("mp4")
+            .to_ascii_lowercase();
+        let probe_kind = if ext == "wav" {
+            MediaKind::Audio
+        } else {
+            MediaKind::Video
+        };
+        let probed = probe_media_file(output_path, probe_kind)?;
 
         Ok(ExportValidationReport {
             output_path: output_path.to_string_lossy().to_string(),
@@ -847,6 +1008,48 @@ fn write_validated_isobmff_container(
     out.extend_from_slice(&mdat_size.to_be_bytes());
     out.extend_from_slice(b"mdat");
     for sample in mixed_pcm {
+        out.extend_from_slice(&sample.to_le_bytes());
+    }
+
+    {
+        let mut f = File::create(&tmp_path)?;
+        f.write_all(&out)?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp_path, target_path)?;
+    Ok(())
+}
+
+/// Writes an atomic, standard-compliant 48 kHz 16-bit stereo RIFF WAVE (`.wav`) master audio file via `.tmp` rename.
+fn write_validated_riff_wav_container(
+    target_path: &Path,
+    sample_rate: u32,
+    stereo_pcm: &[i16],
+) -> CallistoResult<()> {
+    let tmp_path = PathBuf::from(format!("{}.tmp", target_path.display()));
+    let channels = 2u16;
+    let bits_per_sample = 16u16;
+    let block_align = channels * (bits_per_sample / 8);
+    let byte_rate = sample_rate * block_align as u32;
+    let data_size = (stereo_pcm.len() * 2) as u32;
+    let riff_size = 36 + data_size;
+
+    let mut out = Vec::with_capacity((44 + data_size) as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&riff_size.to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM = 1
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&block_align.to_le_bytes());
+    out.extend_from_slice(&bits_per_sample.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_size.to_le_bytes());
+
+    for sample in stereo_pcm {
         out.extend_from_slice(&sample.to_le_bytes());
     }
 

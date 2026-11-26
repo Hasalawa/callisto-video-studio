@@ -23,8 +23,8 @@ export const ExportModal: React.FC = () => {
   const setExportModalOpen = useWorkspaceStore((s) => s.setExportModalOpen);
   const project = useProjectStore((s) => s.project);
 
-  const [format, setFormat] = useState<'MP4' | 'MOV'>('MP4');
-  const [codec, setCodec] = useState<'H.264' | 'H.265'>('H.264');
+  const [format, setFormat] = useState<'MP4' | 'MOV' | 'WAV'>('MP4');
+  const [codec, setCodec] = useState<'H.264' | 'H.265' | 'PCM'>('H.264');
   const [resolution, setResolution] = useState('1920x1080');
   const [fps, setFps] = useState(30);
   const [bitrateKbps, setBitrateKbps] = useState(18000);
@@ -211,29 +211,36 @@ export const ExportModal: React.FC = () => {
                   aria-label="Container Format"
                   value={format}
                   onChange={(e) => {
-                    const nextFmt = e.target.value as 'MP4' | 'MOV';
+                    const nextFmt = e.target.value as 'MP4' | 'MOV' | 'WAV';
                     setFormat(nextFmt);
+                    if (nextFmt === 'WAV') {
+                      setCodec('PCM');
+                    } else if (codec === 'PCM') {
+                      setCodec('H.264');
+                    }
                     setOutputPath((prev) =>
-                      prev.replace(/\.(mp4|mov)$/i, `.${nextFmt.toLowerCase()}`)
+                      prev.replace(/\.(mp4|mov|wav)$/i, `.${nextFmt.toLowerCase()}`)
                     );
                   }}
                   className="w-full bg-callisto-bg border border-callisto-border rounded px-2.5 py-1.5 text-white"
                 >
                   <option value="MP4">MP4 (MPEG-4 Part 14)</option>
                   <option value="MOV">MOV (QuickTime Container)</option>
+                  <option value="WAV">WAV (48kHz Stereo Master Audio)</option>
                 </select>
               </label>
 
               <label className="space-y-1">
-                <span className="text-callisto-muted">Video Codec</span>
+                <span className="text-callisto-muted">Encoder Codec</span>
                 <select
                   aria-label="Video Codec"
                   value={codec}
-                  onChange={(e) => setCodec(e.target.value as 'H.264' | 'H.265')}
+                  onChange={(e) => setCodec(e.target.value as 'H.264' | 'H.265' | 'PCM')}
                   className="w-full bg-callisto-bg border border-callisto-border rounded px-2.5 py-1.5 text-white"
                 >
                   <option value="H.264">H.264 / AVC</option>
                   <option value="H.265">H.265 / HEVC</option>
+                  <option value="PCM">PCM 16-bit 48kHz (WAV Audio)</option>
                 </select>
               </label>
 
