@@ -3,9 +3,10 @@ use callisto_core::{
     build_minimal_isobmff_mp4, build_valid_pcm_wav, AiEngine, AspectRatio, BackupInfo, Clip,
     CompiledRenderPlan, EvaluatedClipState, ExportContainerFormat, ExportSettings,
     ExportValidationReport, FrameRate, HardwareEncodingCapabilities, HighlightSuggestion,
-    MediaAsset, MissingMediaReport, ProjectDocument, ProjectService, ProjectSettings, RenderEngine,
-    SceneCutBoundary, SilenceInterval, TextOverlayStyle, Track, TrackKind, TransitionSpec,
-    VideoEncoderCodec, CALLISTO_APP_VERSION,
+    MediaAsset, MissingMediaReport, ProductionEngine, ProductionReadinessReport, ProjectDocument,
+    ProjectService, ProjectSettings, RenderEngine, SceneCutBoundary, SilenceInterval,
+    SignedUpdateManifest, TextOverlayStyle, Track, TrackKind, TransitionSpec, VideoEncoderCodec,
+    CALLISTO_APP_VERSION,
 };
 use callisto_db::{
     CacheCleanupReport, CacheStats, ExportJobRecord, RecentProjectRecord, UserPreferences,
@@ -959,6 +960,26 @@ pub fn ai_text_to_speech(
 #[tauri::command]
 pub fn ai_suggest_highlights(project: ProjectDocument) -> Result<Vec<HighlightSuggestion>, String> {
     Ok(AiEngine::suggest_smart_highlights(&project))
+}
+
+#[tauri::command]
+pub fn run_production_readiness_audit(
+    state: State<'_, AppState>,
+    project: ProjectDocument,
+) -> Result<ProductionReadinessReport, String> {
+    let budget_mb = state
+        .db
+        .get_user_preferences()
+        .map(|p| p.max_cache_size_mb)
+        .unwrap_or(8192);
+    Ok(ProductionEngine::run_production_readiness_audit(
+        &project, budget_mb,
+    ))
+}
+
+#[tauri::command]
+pub fn verify_signed_update_manifest(manifest: SignedUpdateManifest) -> Result<bool, String> {
+    manifest.verify(None).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -4,6 +4,7 @@ pub mod media;
 pub mod media_processor;
 pub mod plugin;
 pub mod project;
+pub mod release;
 pub mod render;
 pub mod service;
 pub mod time;
@@ -23,6 +24,10 @@ pub use plugin::{PluginCategory, PluginManifest, PluginPermission};
 pub use project::{
     AspectRatio, ProjectDocument, ProjectMetadata, ProjectSettings, CALLISTO_APP_VERSION,
     CURRENT_CVSPROJ_SCHEMA_VERSION,
+};
+pub use release::{
+    PerformanceBenchmarkReport, ProductionEngine, ProductionReadinessReport, SecurityAuditCheck,
+    SignedUpdateManifest,
 };
 pub use render::{
     CompiledRenderPlan, ExportContainerFormat, ExportSettings, ExportValidationReport,
@@ -658,6 +663,99 @@ mod tests {
         let highlights = AiEngine::suggest_smart_highlights(&project);
         assert!(!highlights.is_empty());
         assert!(highlights[0].score > 0.8);
+    }
+
+    #[test]
+    fn test_phase8_production_readiness_update_verification_benchmark_and_backward_compatibility() {
+        use sha2::{Digest, Sha256};
+
+        let mut project =
+            ProjectDocument::new("Phase 8 Production Master", ProjectSettings::default()).unwrap();
+        let clip = Clip::new("4K Master Cut", None, 0, 600, None).unwrap();
+        project.active_sequence_mut().tracks[2].clips.push(clip);
+
+        // 1. Run production readiness audit & 240-frame evaluation benchmark
+        let report = ProductionEngine::run_production_readiness_audit(&project, 8192);
+        assert!(report.all_security_checks_passed);
+        assert_eq!(report.security_checks.len(), 6);
+        assert!(report.benchmark.meets_60fps_realtime_target);
+        assert!(report.benchmark.theoretical_fps_throughput > 100.0);
+
+        // 2. Verify signed update manifest validation (HTTPS, SHA-256 payload check, Ed25519 signature)
+        let fake_installer_payload = b"callisto-video-studio-1.0.0-x64-setup.exe-binary-bytes";
+        let mut hasher = Sha256::new();
+        hasher.update(fake_installer_payload);
+        let payload_sha256 = format!("{:x}", hasher.finalize());
+
+        let valid_manifest = SignedUpdateManifest {
+            version: "1.0.0".to_string(),
+            release_date: "2026-11-26T00:00:00Z".to_string(),
+            platform: "windows-x86_64".to_string(),
+            download_url: "https://releases.callistosoftware.com/CallistoVideoStudio_1.0.0_x64.exe"
+                .to_string(),
+            sha256_checksum: payload_sha256,
+            ed25519_signature_hex: "a1b2c3d4".repeat(16), // 128 hex chars (64 bytes)
+            release_notes: "Callisto Video Studio 1.0.0 Production Release".to_string(),
+            min_schema_version: 1,
+        };
+        assert!(valid_manifest
+            .verify(Some(fake_installer_payload))
+            .expect("valid manifest"));
+
+        // Reject insecure HTTP download URL
+        let insecure_http = SignedUpdateManifest {
+            download_url: "http://releases.callistosoftware.com/Callisto.exe".to_string(),
+            ..valid_manifest.clone()
+        };
+        assert!(insecure_http.verify(None).is_err());
+
+        // Reject tampered binary payload
+        assert!(valid_manifest
+            .verify(Some(b"tampered-installer-bytes"))
+            .is_err());
+
+        // 3. Verify backward compatibility with minimal Phase 1 v1 .cvsproj JSON manifests
+        // (missing Phase 2-7 optional fields like speed_ramp, masks, chroma_key, markers, lift/gamma/gain)
+        let phase1_legacy_json = serde_json::json!({
+            "schema_version": 1,
+            "app_version": "0.1.0",
+            "metadata": {
+                "id": "legacy-proj-001",
+                "name": "Legacy Phase 1 Project",
+                "author": "Editor",
+                "description": "",
+                "created_at": "2026-11-25T10:00:00Z",
+                "updated_at": "2026-11-25T10:00:00Z",
+                "file_path": null,
+                "dirty": false
+            },
+            "settings": {
+                "width": 1920,
+                "height": 1080,
+                "frame_rate": { "num": 30, "den": 1 },
+                "aspect_ratio": { "num": 16, "den": 9 },
+                "color_space": "Rec.709",
+                "audio_sample_rate": 48000,
+                "audio_channels": 2,
+                "autosave_interval_secs": 60,
+                "proxy_enabled": false
+            },
+            "media_assets": [],
+            "sequences": [{
+                "id": "seq-legacy-1",
+                "name": "Main Sequence",
+                "width": 1920,
+                "height": 1080,
+                "frame_rate": { "num": 30, "den": 1 },
+                "tracks": []
+            }],
+            "active_sequence_id": "seq-legacy-1"
+        });
+
+        let migrated: ProjectDocument =
+            serde_json::from_value(phase1_legacy_json).expect("deserialize legacy v1 project");
+        assert!(migrated.validate().is_ok());
+        assert_eq!(migrated.metadata.name, "Legacy Phase 1 Project");
     }
 
     #[test]

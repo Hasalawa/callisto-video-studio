@@ -36,7 +36,8 @@ Callisto Video Studio is proprietary/commercial-grade desktop software developed
 | `chrono` | Apache-2.0 OR MIT | ISO-8601 UTC timestamps for projects, backups, and migrations |
 | `thiserror` | Apache-2.0 OR MIT | Structured Rust error definitions |
 | `tracing` / `tracing-subscriber` | MIT | Structured application logging and diagnostics |
-| `sha2` | Apache-2.0 OR MIT | File and asset fingerprinting |
+| `sha2` | Apache-2.0 OR MIT | File, asset, plugin, and update payload SHA-256 fingerprinting |
+| `png` | Apache-2.0 OR MIT | Pure-Rust RGBA PNG thumbnail decoder and encoder |
 | `tempfile` | Apache-2.0 OR MIT | Isolated temporary directories for integration tests |
 
 ### Frontend Packages (`package.json`)

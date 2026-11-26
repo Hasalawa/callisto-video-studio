@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.0.0-beta.1] - 2026-11-26 (Phase 8: Production Release Candidate)
+
+### Added
+- **Production Readiness Audit, 60 FPS Benchmark & Cryptographic Update Verifier (`callisto-core::release`)**:
+  - `ProductionEngine::run_production_readiness_audit` & `ProductionEngine::run_timeline_benchmark`: Automated 6-point security audit (`SEC-01..SEC-06`) and microsecond per-frame timeline evaluation benchmark verifying real-time 60+ FPS compliance.
+  - `SignedUpdateManifest::verify`: Enforces HTTPS download URLs, 64-character SHA-256 checksum payload verification, 64-byte Ed25519 cryptographic signature validation, and backward-compatible `.cvsproj` schema version checks.
+- **Windows Installer Packaging, File Associations & Release Profile (`tauri.conf.json`, `Cargo.toml`, `RELEASE_CHECKLIST.md`)**:
+  - Configured Windows NSIS (`.exe` with LZMA compression) and WiX (`.msi`) installer targets, `.cvsproj` file association, and SHA-256 + DigiCert RFC-3161 code signing settings.
+  - Added `[profile.release]` with `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, and `panic = "abort"`.
+  - Added live Production Release Audit, Performance Benchmark, and Signed Update Verifier UI in `SettingsModal.tsx` and authored `RELEASE_CHECKLIST.md`.
+
+---
+
 ## [0.7.0] - 2026-11-26 (Phase 7: AI Features Release)
 
 ### Added

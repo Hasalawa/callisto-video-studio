@@ -564,4 +564,28 @@ describe('Callisto Video Studio — Phase 1-3 Verification Suite', () => {
       ).toBeInTheDocument();
     });
   });
+
+  it('executes Phase 8 production readiness audit, 60 FPS performance benchmark, and cryptographic update verification', async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(useProjectStore.getState().systemCapabilities).not.toBeNull();
+    });
+
+    useWorkspaceStore.getState().setSettingsModalOpen(true);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('production-readiness-panel')).toBeInTheDocument();
+      expect(screen.getByText('6/6 Security Controls Verified')).toBeInTheDocument();
+    });
+
+    const verifyUpdateBtn = screen.getByText('Verify Signed Update Channel');
+    fireEvent.click(verifyUpdateBtn);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Update Channel Verified \(HTTPS \+ SHA-256 \+ Ed25519 Signature Valid/i)
+      ).toBeInTheDocument();
+    });
+  });
 });

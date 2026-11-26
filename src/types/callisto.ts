@@ -473,6 +473,45 @@ export interface HighlightSuggestion {
   summary: string;
 }
 
+export interface SignedUpdateManifest {
+  version: string;
+  release_date: string;
+  platform: string;
+  download_url: string;
+  sha256_checksum: string;
+  ed25519_signature_hex: string;
+  release_notes: string;
+  min_schema_version: number;
+}
+
+export interface PerformanceBenchmarkReport {
+  evaluated_frames_count: number;
+  total_clips_evaluated: number;
+  elapsed_micros: number;
+  avg_micros_per_frame: number;
+  theoretical_fps_throughput: number;
+  memory_budget_mb: number;
+  meets_60fps_realtime_target: boolean;
+}
+
+export interface SecurityAuditCheck {
+  id: string;
+  category: string;
+  description: string;
+  passed: boolean;
+}
+
+export interface ProductionReadinessReport {
+  app_version: string;
+  schema_version: number;
+  release_channel: string;
+  security_checks: SecurityAuditCheck[];
+  all_security_checks_passed: boolean;
+  benchmark: PerformanceBenchmarkReport;
+  installer_targets: string[];
+  code_signing_configured: boolean;
+}
+
 /**
  * Formats an integer frame index into SMPTE timecode "HH:MM:SS:FF".
  */

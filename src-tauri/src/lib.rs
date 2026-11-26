@@ -78,6 +78,8 @@ pub fn run() {
             commands::ai_reduce_noise,
             commands::ai_text_to_speech,
             commands::ai_suggest_highlights,
+            commands::run_production_readiness_audit,
+            commands::verify_signed_update_manifest,
             commands::get_user_preferences,
             commands::save_user_preferences,
             commands::get_hardware_encoding_capabilities,
