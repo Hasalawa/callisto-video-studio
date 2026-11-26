@@ -498,4 +498,70 @@ describe('Callisto Video Studio — Phase 1-3 Verification Suite', () => {
     await useProjectStore.getState().setActiveSequenceId(subSeqId);
     expect(useProjectStore.getState().project.active_sequence_id).toBe(subSeqId);
   });
+
+  it('executes Phase 7 modular AI features: auto-subtitles, translation, silence detection, scene cut splitting, background removal, neural denoise, TTS synthesis, and highlight suggestions', async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(useProjectStore.getState().systemCapabilities).not.toBeNull();
+    });
+
+    const primaryClipId =
+      useProjectStore.getState().project.sequences[0].tracks[2].clips[0].id;
+    useProjectStore.getState().selectClip(primaryClipId);
+
+    // 1. Generate frame-aligned Auto Subtitles onto Text track
+    await useProjectStore.getState().runAiAutoSubtitles('en');
+    let textClips = useProjectStore.getState().project.sequences[0].tracks[0].clips;
+    expect(textClips.some((c) => c.name.startsWith('Subtitle:'))).toBe(true);
+
+    // 2. Translate subtitles to Spanish ('es')
+    await useProjectStore.getState().runAiSubtitleTranslation('es');
+    textClips = useProjectStore.getState().project.sequences[0].tracks[0].clips;
+    expect(
+      textClips.some((c) =>
+        c.text_style?.content.includes('Bienvenido a Callisto Video Studio.')
+      )
+    ).toBe(true);
+
+    // 3. Detect dead-air silence intervals
+    const silences = await useProjectStore.getState().runAiSilenceDetection(0.15, 10);
+    expect(silences.length).toBeGreaterThanOrEqual(1);
+
+    // 4. Apply AI Background Removal & Neural Audio Noise Reduction
+    await useProjectStore.getState().runAiBackgroundRemoval();
+    await useProjectStore.getState().runAiNoiseReduction();
+    const enhancedClip =
+      useProjectStore.getState().project.sequences[0].tracks[2].clips[0];
+    expect(enhancedClip.chroma_key?.enabled).toBe(true);
+    expect(enhancedClip.audio.noise_reduction).toBe(true);
+
+    // 5. Scene cut detection + non-destructive clip splitting
+    const cuts = await useProjectStore.getState().runAiSceneDetection(true);
+    expect(cuts.length).toBe(2);
+    expect(useProjectStore.getState().project.sequences[0].tracks[2].clips.length).toBe(3);
+
+    // 6. Local Text-to-Speech synthesis adding voiceover asset & audio clip
+    await useProjectStore
+      .getState()
+      .runAiTextToSpeech('Callisto AI narration segment', 'Studio_Narrator', 0);
+    expect(
+      useProjectStore
+        .getState()
+        .project.sequences[0].tracks[3].clips.some((c) =>
+          c.name.startsWith('AI Voiceover:')
+        )
+    ).toBe(true);
+
+    // 7. Smart Highlight extraction suggestions & AI Studio modal rendering
+    const highlights = await useProjectStore.getState().runAiHighlightSuggestions();
+    expect(highlights.length).toBeGreaterThanOrEqual(1);
+
+    useWorkspaceStore.getState().setAiModalOpen(true);
+    await waitFor(() => {
+      expect(
+        screen.getByText('Callisto AI Studio — Modular Offline-First AI Assistant')
+      ).toBeInTheDocument();
+    });
+  });
 });

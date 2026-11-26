@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.7.0] - 2026-11-26 (Phase 7: AI Features Release)
+
+### Added
+- **Modular Offline-First AI Engine (`callisto-core::ai`)**:
+  - `AiEngine::generate_auto_subtitles` & `AiEngine::translate_sequence_subtitles`: Generates frame-aligned subtitle clips on the sequence Text track and translates captions across `ES`, `FR`, `DE`, `JA`, and `SI` offline.
+  - `AiEngine::detect_silence_intervals` & `AiEngine::detect_scenes_and_split`: Analyzes audio waveform amplitude dips for dead-air silence intervals and detects scene cut boundaries with non-destructive clip splitting.
+  - `AiEngine::apply_ai_background_removal` & `AiEngine::apply_ai_noise_reduction`: Applies portrait segmentation mattes and vocal presence / broadband noise reduction EQ.
+  - `AiEngine::generate_text_to_speech_clip` & `AiEngine::suggest_smart_highlights`: Synthesizes physical 48 kHz stereo PCM `.wav` voiceovers onto the Audio track and ranks high-engagement sequence segments.
+- **Callisto AI Studio Workspace (`AiStudioModal.tsx`, `src-tauri`)**:
+  - Added 8 Tauri IPC AI commands (`ai_generate_subtitles`, `ai_translate_subtitles`, `ai_detect_silence`, `ai_detect_scenes`, `ai_remove_background`, `ai_reduce_noise`, `ai_text_to_speech`, `ai_suggest_highlights`) and the interactive `AI Studio` modal launched from the main toolbar.
+
+---
+
 ## [0.6.0] - 2026-11-26 (Phase 6: Advanced Editing Release)
 
 ### Added

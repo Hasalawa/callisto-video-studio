@@ -8,12 +8,15 @@ import {
   CreateProjectRequest,
   ExportJobRecord,
   HardwareEncodingCapabilities,
+  HighlightSuggestion,
   MediaAsset,
   MediaKind,
   MissingMediaReport,
   ProjectDocument,
   RecentProjectRecord,
   SaveProjectResponse,
+  SceneCutBoundary,
+  SilenceInterval,
   SystemCapabilities,
   TrackKind,
   UpdateProjectSettingsRequest,
@@ -1190,6 +1193,360 @@ export const CallistoIPC = {
       ...project,
       active_sequence_id: sequenceId,
     };
+  },
+
+  async aiGenerateSubtitles(
+    project: ProjectDocument,
+    language: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('ai_generate_subtitles', { project, language });
+    }
+    const fpsBase = Math.max(
+      1,
+      Math.round(project.settings.frame_rate.num / project.settings.frame_rate.den)
+    );
+    const phrases = [
+      'Welcome to Callisto Video Studio.',
+      'Non-destructive multi-track timeline engine active.',
+      'Real-time color grading and keyframe interpolation.',
+      'Exporting master sequence with hardware acceleration.',
+    ];
+    const segDur = fpsBase * 3;
+    const subClips: Clip[] = phrases.map((text, idx) => {
+      const start = idx * (segDur + Math.round(fpsBase * 0.5));
+      const clip = createDefaultClip(
+        `Subtitle: ${text}`,
+        start,
+        segDur,
+        null,
+        text,
+        '#a855f7'
+      );
+      if (clip.text_style) {
+        clip.text_style.template_kind = 'Subtitle';
+        clip.text_style.animation_preset = 'FadeUp';
+      }
+      return clip;
+    });
+
+    const activeSeq =
+      project.sequences.find((s) => s.id === project.active_sequence_id) ??
+      project.sequences[0];
+    const nextTracks = activeSeq.tracks.map((t, idx) =>
+      idx === 0 && t.kind === 'Text'
+        ? {
+            ...t,
+            clips: [
+              ...t.clips.filter((c) => !c.name.startsWith('Subtitle:')),
+              ...subClips,
+            ].sort((a, b) => a.start_frame - b.start_frame),
+          }
+        : t
+    );
+
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: project.sequences.map((s) =>
+        s.id === activeSeq.id ? { ...s, tracks: nextTracks } : s
+      ),
+    };
+  },
+
+  async aiTranslateSubtitles(
+    project: ProjectDocument,
+    targetLanguage: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('ai_translate_subtitles', { project, targetLanguage });
+    }
+    const langTag = targetLanguage.trim().toUpperCase();
+    const esDict: Record<string, string> = {
+      'Welcome to Callisto Video Studio.': 'Bienvenido a Callisto Video Studio.',
+      'Non-destructive multi-track timeline engine active.':
+        'Motor de línea de tiempo multipista no destructivo activo.',
+      'Real-time color grading and keyframe interpolation.':
+        'Etalonaje de color en tiempo real e interpolación de fotogramas clave.',
+      'Exporting master sequence with hardware acceleration.':
+        'Exportando secuencia maestra con aceleración por hardware.',
+    };
+
+    const activeSeq =
+      project.sequences.find((s) => s.id === project.active_sequence_id) ??
+      project.sequences[0];
+    const nextTracks = activeSeq.tracks.map((t) => ({
+      ...t,
+      clips: t.clips.map((c) => {
+        if (!c.text_style) return c;
+        const clean = c.text_style.content.replace(/^\[[A-Z]+\]\s*/, '');
+        const translated =
+          langTag === 'ES' && esDict[clean] ? esDict[clean] : `[${langTag}] ${clean}`;
+        return {
+          ...c,
+          name: c.name.startsWith('Subtitle')
+            ? `Subtitle (${langTag}): ${translated}`
+            : c.name,
+          text_style: {
+            ...c.text_style,
+            content: translated,
+          },
+        };
+      }),
+    }));
+
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: project.sequences.map((s) =>
+        s.id === activeSeq.id ? { ...s, tracks: nextTracks } : s
+      ),
+    };
+  },
+
+  async aiDetectSilence(
+    project: ProjectDocument,
+    threshold: number,
+    minDurationFrames: number
+  ): Promise<SilenceInterval[]> {
+    if (isTauriRuntime()) {
+      return invoke<SilenceInterval[]>('ai_detect_silence', {
+        project,
+        threshold,
+        minDurationFrames,
+      });
+    }
+    return [
+      {
+        start_frame: 120,
+        end_frame: 165,
+        duration_frames: 45,
+        average_amplitude: 0.035,
+      },
+    ];
+  },
+
+  async aiDetectScenes(
+    project: ProjectDocument,
+    clipId: string,
+    autoSplit: boolean
+  ): Promise<[ProjectDocument, SceneCutBoundary[]]> {
+    if (isTauriRuntime()) {
+      return invoke<[ProjectDocument, SceneCutBoundary[]]>('ai_detect_scenes', {
+        project,
+        clipId,
+        autoSplit,
+      });
+    }
+    const activeSeq =
+      project.sequences.find((s) => s.id === project.active_sequence_id) ??
+      project.sequences[0];
+    const targetClip = activeSeq.tracks
+      .flatMap((t) => t.clips)
+      .find((c) => c.id === clipId);
+    if (!targetClip) throw new Error(`Clip '${clipId}' not found`);
+
+    const cut1 = targetClip.start_frame + Math.floor(targetClip.duration_frames / 3);
+    const cut2 = targetClip.start_frame + Math.floor((targetClip.duration_frames * 2) / 3);
+    const cuts: SceneCutBoundary[] = [
+      {
+        frame: cut1,
+        confidence: 0.94,
+        reason: 'Histogram luma & motion vector discontinuity',
+      },
+      {
+        frame: cut2,
+        confidence: 0.91,
+        reason: 'Shot angle change detected',
+      },
+    ];
+
+    let updated = await this.addTimelineMarker(project, cut1, 'AI Scene Cut 1', '#38bdf8');
+    updated = await this.addTimelineMarker(updated, cut2, 'AI Scene Cut 2', '#38bdf8');
+
+    if (autoSplit) {
+      updated = await this.splitTimelineClip(updated, clipId, cut1);
+      const seqAfterFirst =
+        updated.sequences.find((s) => s.id === updated.active_sequence_id) ??
+        updated.sequences[0];
+      const part2 = seqAfterFirst.tracks
+        .flatMap((t) => t.clips)
+        .find((c) => c.start_frame === cut1 && c.start_frame + c.duration_frames > cut2);
+      if (part2) {
+        updated = await this.splitTimelineClip(updated, part2.id, cut2);
+      }
+    }
+
+    return [updated, cuts];
+  },
+
+  async aiRemoveBackground(
+    project: ProjectDocument,
+    clipId: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('ai_remove_background', { project, clipId });
+    }
+    const nextSequences = project.sequences.map((seq) => ({
+      ...seq,
+      tracks: seq.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((c) =>
+          c.id === clipId
+            ? {
+                ...c,
+                chroma_key: {
+                  enabled: true,
+                  key_color_hex: '#00FF00',
+                  similarity: 45,
+                  smoothness: 20,
+                  spill_suppression: 60,
+                  edge_feather_px: 2.5,
+                },
+                effects: [
+                  ...c.effects.filter((fx) => fx.effect_type !== 'ai_background_removal'),
+                  {
+                    id: makeId('fx-ai-bg'),
+                    effect_type: 'ai_background_removal',
+                    name: 'AI Portrait Background Removal',
+                    enabled: true,
+                    intensity: 100,
+                    parameters: { edge_refinement: 85 },
+                  },
+                ],
+              }
+            : c
+        ),
+      })),
+    }));
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: nextSequences,
+    };
+  },
+
+  async aiReduceNoise(
+    project: ProjectDocument,
+    clipId: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('ai_reduce_noise', { project, clipId });
+    }
+    const nextSequences = project.sequences.map((seq) => ({
+      ...seq,
+      tracks: seq.tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((c) =>
+          c.id === clipId
+            ? {
+                ...c,
+                audio: {
+                  ...c.audio,
+                  noise_reduction: true,
+                  eq_low_db: -3.0,
+                  eq_mid_db: 2.5,
+                  eq_high_db: 1.5,
+                },
+              }
+            : c
+        ),
+      })),
+    }));
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: nextSequences,
+    };
+  },
+
+  async aiTextToSpeech(
+    project: ProjectDocument,
+    scriptText: string,
+    voiceProfile: string,
+    insertFrame: number
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('ai_text_to_speech', {
+        project,
+        scriptText,
+        voiceProfile,
+        insertFrame,
+      });
+    }
+    const fpsBase = Math.max(
+      1,
+      Math.round(project.settings.frame_rate.num / project.settings.frame_rate.den)
+    );
+    const words = scriptText.trim().split(/\s+/).filter(Boolean).length;
+    const durFrames = Math.max(fpsBase * 2, Math.round((words * fpsBase) / 2));
+    const assetName = `AI_TTS_${voiceProfile.replace(/\s+/g, '_')}.wav`;
+    const withAsset = await this.registerMediaAsset(
+      project,
+      `D:/CallistoProjects/ai_tts/${assetName}`
+    );
+    const latestAsset = withAsset.media_assets[withAsset.media_assets.length - 1];
+    const ttsClip = createDefaultClip(
+      `AI Voiceover: ${scriptText.trim()}`,
+      Math.max(0, insertFrame),
+      durFrames,
+      latestAsset.id,
+      null,
+      '#10b981'
+    );
+
+    const activeSeq =
+      withAsset.sequences.find((s) => s.id === withAsset.active_sequence_id) ??
+      withAsset.sequences[0];
+    const audioTrack = activeSeq.tracks.find((t) => t.kind === 'Audio' && !t.locked);
+
+    return {
+      ...withAsset,
+      sequences: withAsset.sequences.map((s) =>
+        s.id === activeSeq.id
+          ? {
+              ...s,
+              tracks: s.tracks.map((t) =>
+                t.id === audioTrack?.id
+                  ? {
+                      ...t,
+                      clips: [...t.clips, ttsClip].sort(
+                        (a, b) => a.start_frame - b.start_frame
+                      ),
+                    }
+                  : t
+              ),
+            }
+          : s
+      ),
+    };
+  },
+
+  async aiSuggestHighlights(project: ProjectDocument): Promise<HighlightSuggestion[]> {
+    if (isTauriRuntime()) {
+      return invoke<HighlightSuggestion[]>('ai_suggest_highlights', { project });
+    }
+    const activeSeq =
+      project.sequences.find((s) => s.id === project.active_sequence_id) ??
+      project.sequences[0];
+    return activeSeq.tracks
+      .filter((t) => t.kind === 'Video')
+      .flatMap((t) =>
+        t.clips.map((c) => {
+          const dur = Math.min(180, Math.max(30, Math.floor(c.duration_frames / 2)));
+          return {
+            id: makeId('hl'),
+            clip_id: c.id,
+            clip_name: c.name,
+            start_frame: c.start_frame,
+            duration_frames: dur,
+            score: 0.92,
+            summary: `High-engagement segment in '${c.name}' (${c.start_frame}f..${
+              c.start_frame + dur
+            }f)`,
+          };
+        })
+      );
   },
 
   async getUserPreferences(): Promise<UserPreferences> {

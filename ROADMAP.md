@@ -2,7 +2,7 @@
 
 **Product**: Callisto Video Studio  
 **Organization**: Callisto Software Solution  
-**Current Phase**: Phase 6 — Advanced Editing (Active & Verified)
+**Current Phase**: Phase 7 — AI Features (Active & Verified)
 
 ---
 
@@ -91,11 +91,14 @@ flowchart LR
 
 ---
 
-## Phase 7: AI Features (Optional Modular Adapters)
-- Offline local Whisper speech-to-text adapter for automatic frame-aligned subtitle track generation.
-- Silence detection and automatic dead-air ripple removal.
-- Scene cut detection for imported flattened videos.
-- Local neural audio denoising and background segmentation adapters.
+## Phase 7: AI Features (Completed & Verified)
+- [x] Modular Offline-First AI Engine (`callisto-core::ai::AiEngine`) with zero dependency on paid cloud APIs and configurable `AiAdapterConfig` (`LocalOfflineEngine`, `ExternalWhisperCompatible`, `ExternalCloudAdapter`).
+- [x] Automatic Frame-Aligned Subtitles (`AiEngine::generate_auto_subtitles`) placing time-synced caption clips onto the sequence Text track.
+- [x] Offline Subtitle & Title Translation (`AiEngine::translate_sequence_subtitles`) supporting `ES`, `FR`, `DE`, `JA`, and `SI`.
+- [x] Dead-Air Silence Detection (`AiEngine::detect_silence_intervals`) scanning normalized audio waveform peaks and reporting silent frame ranges.
+- [x] Visual Scene Cut Detection (`AiEngine::detect_scenes_and_split`) marking cut boundaries on the timeline ruler and automatically splitting flattened clips non-destructively.
+- [x] AI Portrait Background Removal (`AiEngine::apply_ai_background_removal`) and Neural Broadband Audio Denoising (`AiEngine::apply_ai_noise_reduction`).
+- [x] Local 48 kHz Stereo Text-to-Speech Voiceover Synthesis (`AiEngine::generate_text_to_speech_clip`) and Smart Highlight Extraction (`AiEngine::suggest_smart_highlights`) integrated into `AiStudioModal.tsx`.
 
 ---
 

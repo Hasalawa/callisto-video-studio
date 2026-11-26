@@ -19,6 +19,7 @@ interface WorkspaceState {
   settingsModalOpen: boolean;
   exportModalOpen: boolean;
   shortcutsModalOpen: boolean;
+  aiModalOpen: boolean;
   mediaFilter: 'ALL' | 'Video' | 'Audio' | 'Image';
   mediaSearchQuery: string;
 
@@ -41,6 +42,7 @@ interface WorkspaceState {
   setSettingsModalOpen: (open: boolean) => void;
   setExportModalOpen: (open: boolean) => void;
   setShortcutsModalOpen: (open: boolean) => void;
+  setAiModalOpen: (open: boolean) => void;
   setMediaFilter: (filter: 'ALL' | 'Video' | 'Audio' | 'Image') => void;
   setMediaSearchQuery: (query: string) => void;
   resetWorkspaceLayout: () => void;
@@ -64,6 +66,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   settingsModalOpen: false,
   exportModalOpen: false,
   shortcutsModalOpen: false,
+  aiModalOpen: false,
   mediaFilter: 'ALL',
   mediaSearchQuery: '',
 
@@ -87,6 +90,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   setSettingsModalOpen: (settingsModalOpen) => set({ settingsModalOpen }),
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
   setShortcutsModalOpen: (shortcutsModalOpen) => set({ shortcutsModalOpen }),
+  setAiModalOpen: (aiModalOpen) => set({ aiModalOpen }),
   setMediaFilter: (mediaFilter) => set({ mediaFilter }),
   setMediaSearchQuery: (mediaSearchQuery) => set({ mediaSearchQuery }),
   resetWorkspaceLayout: () =>

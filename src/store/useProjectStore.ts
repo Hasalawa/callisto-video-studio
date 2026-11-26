@@ -11,11 +11,14 @@ import {
   Clip,
   CreateProjectRequest,
   EffectInstance,
+  HighlightSuggestion,
   MaskShape,
   MaskShapeKind,
   MotionGraphicShape,
   ProjectDocument,
   RecentProjectRecord,
+  SceneCutBoundary,
+  SilenceInterval,
   SpeedRampPoint,
   SystemCapabilities,
   TrackKind,
@@ -133,6 +136,14 @@ interface ProjectState {
   setMotionShapeOnSelectedClip: (shape: MotionGraphicShape | null) => void;
   nestSelectedClips: (nestedName?: string) => Promise<void>;
   setActiveSequenceId: (sequenceId: string) => Promise<void>;
+  runAiAutoSubtitles: (language?: string) => Promise<void>;
+  runAiSubtitleTranslation: (targetLanguage: string) => Promise<void>;
+  runAiSilenceDetection: (threshold?: number, minDurationFrames?: number) => Promise<SilenceInterval[]>;
+  runAiSceneDetection: (autoSplit?: boolean) => Promise<SceneCutBoundary[]>;
+  runAiBackgroundRemoval: () => Promise<void>;
+  runAiNoiseReduction: () => Promise<void>;
+  runAiTextToSpeech: (scriptText: string, voiceProfile: string, insertFrame: number) => Promise<void>;
+  runAiHighlightSuggestions: () => Promise<HighlightSuggestion[]>;
   undo: () => void;
   redo: () => void;
   updatePreferences: (prefs: UserPreferences) => Promise<void>;
@@ -1104,6 +1115,173 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         useNotificationStore
           .getState()
           .pushNotification('error', 'Switch Sequence Error', String(err));
+      }
+    },
+
+    runAiAutoSubtitles: async (language = 'en') => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.aiGenerateSubtitles(get().project, language);
+        set({ project: updated });
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'success',
+            'AI Auto Subtitles Generated',
+            `Created frame-aligned subtitles (${language.toUpperCase()}) on Text track`
+          );
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'AI Subtitles Error', String(err));
+      }
+    },
+
+    runAiSubtitleTranslation: async (targetLanguage) => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.aiTranslateSubtitles(get().project, targetLanguage);
+        set({ project: updated });
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'success',
+            'Subtitles Translated',
+            `Translated sequence subtitles to ${targetLanguage.toUpperCase()}`
+          );
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Translation Error', String(err));
+      }
+    },
+
+    runAiSilenceDetection: async (threshold = 0.12, minDurationFrames = 15) => {
+      try {
+        const intervals = await CallistoIPC.aiDetectSilence(
+          get().project,
+          threshold,
+          minDurationFrames
+        );
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'info',
+            'Silence Detection Complete',
+            `Identified ${intervals.length} dead-air interval(s)`
+          );
+        return intervals;
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Silence Detection Failed', String(err));
+        return [];
+      }
+    },
+
+    runAiSceneDetection: async (autoSplit = true) => {
+      const { selectedClipId, project } = get();
+      if (!selectedClipId) {
+        useNotificationStore
+          .getState()
+          .pushNotification('warning', 'No Clip Selected', 'Select a video clip for AI Scene Detection');
+        return [];
+      }
+      try {
+        pushUndoState(project);
+        const [updated, cuts] = await CallistoIPC.aiDetectScenes(
+          project,
+          selectedClipId,
+          autoSplit
+        );
+        set({ project: updated });
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'success',
+            'AI Scene Cuts Detected',
+            `Marked ${cuts.length} scene boundaries${autoSplit ? ' and split clip' : ''}`
+          );
+        return cuts;
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Scene Detection Failed', String(err));
+        return [];
+      }
+    },
+
+    runAiBackgroundRemoval: async () => {
+      const { selectedClipId, project } = get();
+      if (!selectedClipId) return;
+      try {
+        pushUndoState(project);
+        const updated = await CallistoIPC.aiRemoveBackground(project, selectedClipId);
+        set({ project: updated });
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'success',
+            'AI Background Removal Applied',
+            'Activated portrait segmentation matte and spill suppression'
+          );
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'AI Background Removal Error', String(err));
+      }
+    },
+
+    runAiNoiseReduction: async () => {
+      const { selectedClipId, project } = get();
+      if (!selectedClipId) return;
+      try {
+        pushUndoState(project);
+        const updated = await CallistoIPC.aiReduceNoise(project, selectedClipId);
+        set({ project: updated });
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'success',
+            'AI Neural Noise Reduction Applied',
+            'Enabled broadband voice isolation and vocal presence EQ'
+          );
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'AI Noise Reduction Error', String(err));
+      }
+    },
+
+    runAiTextToSpeech: async (scriptText, voiceProfile, insertFrame) => {
+      try {
+        pushUndoState(get().project);
+        const updated = await CallistoIPC.aiTextToSpeech(
+          get().project,
+          scriptText,
+          voiceProfile,
+          insertFrame
+        );
+        set({ project: updated });
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'success',
+            'AI Voiceover Synthesized',
+            `Added 48kHz TTS clip (${voiceProfile}) at frame ${insertFrame}`
+          );
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'AI TTS Error', String(err));
+      }
+    },
+
+    runAiHighlightSuggestions: async () => {
+      try {
+        return await CallistoIPC.aiSuggestHighlights(get().project);
+      } catch {
+        return [];
       }
     },
 

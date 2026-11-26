@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod error;
 pub mod media;
 pub mod media_processor;
@@ -8,6 +9,10 @@ pub mod service;
 pub mod time;
 pub mod timeline;
 
+pub use ai::{
+    AiAdapterConfig, AiEngine, AiProviderKind, HighlightSuggestion, SceneCutBoundary,
+    SilenceInterval, SubtitleSegment,
+};
 pub use error::{CallistoError, CallistoResult};
 pub use media::{MediaAsset, MediaKind, MissingMediaReport, ProxyStatus};
 pub use media_processor::{
@@ -593,6 +598,66 @@ mod tests {
             Some(nested_seq_id.as_str())
         );
         assert_eq!(main_track_clips[0].duration_frames, 180);
+    }
+
+    #[test]
+    fn test_phase7_ai_subtitles_translation_silence_scene_detection_tts_and_highlights() {
+        let dir = tempdir().expect("tempdir");
+        let mut project =
+            ProjectDocument::new("Phase 7 AI Suite", ProjectSettings::default()).unwrap();
+
+        let video_clip = Clip::new("Keynote Speaker.mp4", None, 0, 240, None).unwrap();
+        let video_clip_id = video_clip.id.clone();
+        let audio_clip = Clip::new("Speaker Dialogue.wav", None, 0, 240, None).unwrap();
+        let audio_clip_id = audio_clip.id.clone();
+
+        project.active_sequence_mut().tracks[2].clips.push(video_clip);
+        project.active_sequence_mut().tracks[3].clips.push(audio_clip);
+
+        // 1. Auto-subtitles generation onto Text track
+        let subs =
+            AiEngine::generate_auto_subtitles(&mut project, "en").expect("generate subtitles");
+        assert!(!subs.is_empty());
+        assert_eq!(subs[0].language, "en");
+
+        // 2. Subtitle translation to Spanish ('es')
+        let translated_count =
+            AiEngine::translate_sequence_subtitles(&mut project, "es").expect("translate es");
+        assert!(translated_count >= subs.len());
+
+        // 3. Silence detection across audio tracks
+        let silences = AiEngine::detect_silence_intervals(&project, 0.15, 10);
+        assert!(!silences.is_empty());
+        assert!(silences[0].duration_frames >= 10);
+
+        // 4. AI Background Removal & Neural Noise Reduction
+        AiEngine::apply_ai_background_removal(&mut project, &video_clip_id)
+            .expect("ai bg removal");
+        AiEngine::apply_ai_noise_reduction(&mut project, &audio_clip_id)
+            .expect("ai noise reduction");
+
+        // 5. Scene cut detection + automatic non-destructive clip splitting
+        let cuts = AiEngine::detect_scenes_and_split(&mut project, &video_clip_id, true)
+            .expect("detect scenes and split");
+        assert_eq!(cuts.len(), 2);
+        assert_eq!(project.active_sequence().tracks[2].clips.len(), 3);
+
+        // 6. Local Text-to-Speech synthesis creating a physical 48kHz WAV file on disk
+        let tts_asset = AiEngine::generate_text_to_speech_clip(
+            &mut project,
+            "Callisto Video Studio automated narration test.",
+            "Studio_Narrator",
+            dir.path(),
+            0,
+        )
+        .expect("generate tts clip");
+        assert!(std::path::Path::new(&tts_asset.absolute_path).exists());
+        assert_eq!(tts_asset.media_kind, MediaKind::Audio);
+
+        // 7. Smart highlight extraction suggestions
+        let highlights = AiEngine::suggest_smart_highlights(&project);
+        assert!(!highlights.is_empty());
+        assert!(highlights[0].score > 0.8);
     }
 
     #[test]

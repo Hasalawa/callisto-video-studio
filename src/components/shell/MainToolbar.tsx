@@ -18,6 +18,7 @@ import {
   Link,
   Flag,
   Layers,
+  Wand2,
 } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/useWorkspaceStore';
 import { useProjectStore } from '../../store/useProjectStore';
@@ -41,6 +42,7 @@ export const MainToolbar: React.FC = () => {
   const timelineZoom = useWorkspaceStore((s) => s.timelineZoom);
   const setTimelineZoom = useWorkspaceStore((s) => s.setTimelineZoom);
   const playheadFrame = useWorkspaceStore((s) => s.playheadFrame);
+  const setAiModalOpen = useWorkspaceStore((s) => s.setAiModalOpen);
 
   const project = useProjectStore((s) => s.project);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
@@ -203,6 +205,16 @@ export const MainToolbar: React.FC = () => {
           className="p-1.5 rounded text-amber-400 hover:bg-callisto-elevated"
         >
           <Flag className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAiModalOpen(true)}
+          title="Open Callisto AI Studio (Subtitles, Scene Cuts, Denoise, TTS)"
+          className="px-2.5 py-1 rounded bg-gradient-to-r from-violet-600/30 to-blue-600/30 hover:from-violet-600 hover:to-blue-600 border border-violet-500/40 text-violet-200 hover:text-white font-medium flex items-center gap-1.5 transition-all"
+        >
+          <Wand2 className="w-3.5 h-3.5" />
+          <span>AI Studio</span>
         </button>
       </div>
 

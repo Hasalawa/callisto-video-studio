@@ -450,6 +450,29 @@ export interface CompiledRenderPlan {
   ffmpeg_args: string[];
 }
 
+export interface SilenceInterval {
+  start_frame: number;
+  end_frame: number;
+  duration_frames: number;
+  average_amplitude: number;
+}
+
+export interface SceneCutBoundary {
+  frame: number;
+  confidence: number;
+  reason: string;
+}
+
+export interface HighlightSuggestion {
+  id: string;
+  clip_id: string;
+  clip_name: string;
+  start_frame: number;
+  duration_frames: number;
+  score: number;
+  summary: string;
+}
+
 /**
  * Formats an integer frame index into SMPTE timecode "HH:MM:SS:FF".
  */

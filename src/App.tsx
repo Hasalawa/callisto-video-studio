@@ -10,6 +10,7 @@ import { ProjectManagerModal } from './components/modals/ProjectManagerModal';
 import { SettingsModal } from './components/modals/SettingsModal';
 import { ExportModal } from './components/modals/ExportModal';
 import { ShortcutsModal } from './components/modals/ShortcutsModal';
+import { AiStudioModal } from './components/modals/AiStudioModal';
 import { useProjectStore } from './store/useProjectStore';
 import { useWorkspaceStore } from './store/useWorkspaceStore';
 
@@ -286,6 +287,7 @@ export const App: React.FC = () => {
       <SettingsModal />
       <ExportModal />
       <ShortcutsModal />
+      <AiStudioModal />
     </div>
   );
 };
