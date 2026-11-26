@@ -362,4 +362,102 @@ impl ProjectDocument {
         self.metadata.dirty = true;
         Ok(sub_seq_id)
     }
+
+    /// Checks whether referencing `target_nested_seq_id` inside `host_seq_id` would create a direct
+    /// or transitive circular sequence reference (`Seq A -> Seq B -> Seq A`).
+    pub fn would_create_circular_nesting(
+        &self,
+        host_seq_id: &str,
+        target_nested_seq_id: &str,
+    ) -> bool {
+        if host_seq_id == target_nested_seq_id {
+            return true;
+        }
+        let mut stack = vec![target_nested_seq_id.to_string()];
+        let mut visited = std::collections::HashSet::new();
+
+        while let Some(curr_id) = stack.pop() {
+            if curr_id == host_seq_id {
+                return true;
+            }
+            if !visited.insert(curr_id.clone()) {
+                continue;
+            }
+            if let Some(seq) = self.sequences.iter().find(|s| s.id == curr_id) {
+                for track in &seq.tracks {
+                    for clip in &track.clips {
+                        if let Some(ref child_seq_id) = clip.nested_sequence_id {
+                            stack.push(child_seq_id.clone());
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Inserts a nested sequence reference clip onto `track_id` inside `host_seq_id`
+    /// after validating that no circular sequence reference is introduced.
+    pub fn link_nested_sequence_clip(
+        &mut self,
+        host_seq_id: &str,
+        track_id: &str,
+        target_nested_seq_id: &str,
+        start_frame: i64,
+    ) -> CallistoResult<String> {
+        if self.would_create_circular_nesting(host_seq_id, target_nested_seq_id) {
+            return Err(CallistoError::ValidationError(format!(
+                "Circular nested sequence reference detected: sequence '{}' cannot reference '{}'",
+                host_seq_id, target_nested_seq_id
+            )));
+        }
+
+        let target_seq = self
+            .sequences
+            .iter()
+            .find(|s| s.id == target_nested_seq_id)
+            .ok_or_else(|| {
+                CallistoError::NotFound(format!(
+                    "Target nested sequence '{}' not found",
+                    target_nested_seq_id
+                ))
+            })?;
+        let target_name = target_seq.name.clone();
+        let target_dur = target_seq.total_duration_frames().max(30);
+
+        let host_seq = self
+            .sequences
+            .iter_mut()
+            .find(|s| s.id == host_seq_id)
+            .ok_or_else(|| {
+                CallistoError::NotFound(format!("Host sequence '{}' not found", host_seq_id))
+            })?;
+        let track = host_seq
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == track_id)
+            .ok_or_else(|| CallistoError::NotFound(format!("Track '{}' not found", track_id)))?;
+        if track.locked {
+            return Err(CallistoError::ValidationError(format!(
+                "Track '{}' is locked",
+                track.name
+            )));
+        }
+
+        let mut clip = crate::timeline::Clip::new(
+            format!("[Nested] {}", target_name),
+            None,
+            start_frame.max(0),
+            target_dur,
+            None,
+        )?;
+        clip.nested_sequence_id = Some(target_nested_seq_id.to_string());
+        clip.color_tag = "#06b6d4".to_string();
+        let cid = clip.id.clone();
+        track.clips.push(clip);
+        track.sort_clips_by_start();
+        self.metadata.updated_at = Utc::now();
+        self.metadata.dirty = true;
+        Ok(cid)
+    }
 }

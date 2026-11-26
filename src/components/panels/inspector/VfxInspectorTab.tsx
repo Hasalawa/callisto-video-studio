@@ -1,6 +1,7 @@
 import React from 'react';
-import { Trash2, Gauge } from 'lucide-react';
+import { Trash2, Gauge, Layers, Crosshair, Diamond } from 'lucide-react';
 import {
+  BlendMode,
   ChromaKeyConfig,
   Clip,
   EvaluatedClipState,
@@ -12,27 +13,92 @@ interface VfxInspectorTabProps {
   selectedClip: Clip;
   evaluatedNow: EvaluatedClipState | null;
   playheadFrame: number;
+  onSetBlendMode: (mode: BlendMode) => void;
+  onApplyPipPreset: (
+    preset: 'TopLeft' | 'TopRight' | 'BottomLeft' | 'BottomRight' | 'SideBySide'
+  ) => void;
   onAddMask: (kind: MaskShapeKind) => void;
   onUpdateMask: (maskId: string, updater: (m: MaskShape) => MaskShape) => void;
   onRemoveMask: (maskId: string) => void;
   onSetChromaKey: (config: ChromaKeyConfig | null) => void;
   onAddSpeedRampPoint: (frameOffset: number, speedMultiplier: number) => void;
   onRemoveSpeedRampPoint: (pointId: string) => void;
+  onRunMotionTracker: (trackerName?: string) => void;
+  onApplyMotionTrackToTransform: (trackerId: string) => void;
+  onAddKeyframe: (property: string, value: number) => void;
 }
 
 export const VfxInspectorTab: React.FC<VfxInspectorTabProps> = ({
   selectedClip,
   evaluatedNow,
   playheadFrame,
+  onSetBlendMode,
+  onApplyPipPreset,
   onAddMask,
   onUpdateMask,
   onRemoveMask,
   onSetChromaKey,
   onAddSpeedRampPoint,
   onRemoveSpeedRampPoint,
+  onRunMotionTracker,
+  onApplyMotionTrackToTransform,
+  onAddKeyframe,
 }) => {
   return (
     <div className="space-y-4">
+      {/* 0. Advanced Compositing: Blend Mode & Picture-in-Picture (PiP) Presets */}
+      <div className="space-y-2 p-2.5 rounded bg-callisto-surface border border-callisto-border">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-callisto-text uppercase tracking-wider text-[10px] flex items-center gap-1">
+            <Layers className="w-3.5 h-3.5 text-callisto-accent" />
+            Layer Blend Mode & PiP
+          </span>
+          <select
+            aria-label="Clip Blend Mode"
+            value={selectedClip.blend_mode ?? 'Normal'}
+            onChange={(e) => onSetBlendMode(e.target.value as BlendMode)}
+            className="bg-callisto-bg border border-callisto-border rounded px-2 py-0.5 text-[11px] text-callisto-text"
+          >
+            {(
+              [
+                'Normal',
+                'Multiply',
+                'Screen',
+                'Overlay',
+                'Add',
+                'Darken',
+                'Lighten',
+              ] as const
+            ).map((mode) => (
+              <option key={mode} value={mode}>
+                {mode}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="grid grid-cols-5 gap-1 pt-1">
+          {(
+            [
+              ['TopLeft', 'PiP TL'],
+              ['TopRight', 'PiP TR'],
+              ['BottomLeft', 'PiP BL'],
+              ['BottomRight', 'PiP BR'],
+              ['SideBySide', '50/50'],
+            ] as const
+          ).map(([preset, label]) => (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => onApplyPipPreset(preset)}
+              className="py-1 rounded bg-callisto-elevated hover:bg-callisto-accent text-[10px] text-callisto-muted hover:text-white transition-colors"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* 1. Masking Engine (Rectangle / Ellipse / Polygon) */}
       <div className="space-y-2 p-2.5 rounded bg-callisto-surface border border-callisto-border">
         <div className="flex items-center justify-between">
@@ -79,6 +145,17 @@ export const VfxInspectorTab: React.FC<VfxInspectorTabProps> = ({
                   <span className="font-medium text-white">{mask.name}</span>
                 </label>
                 <div className="flex items-center space-x-2">
+                  <button
+                    type="button"
+                    title="Keyframe Mask Center & Feather at Playhead"
+                    onClick={() => {
+                      onAddKeyframe(`mask.${mask.id}.center_x`, mask.center_x);
+                      onAddKeyframe(`mask.${mask.id}.feather_px`, mask.feather_px);
+                    }}
+                    className="text-amber-400 hover:text-amber-300"
+                  >
+                    <Diamond className="w-3 h-3" />
+                  </button>
                   <label className="flex items-center space-x-1 text-[10px] text-amber-300 cursor-pointer">
                     <input
                       type="checkbox"
@@ -231,7 +308,51 @@ export const VfxInspectorTab: React.FC<VfxInspectorTabProps> = ({
         )}
       </div>
 
-      {/* 3. Variable Speed Ramping Curve */}
+      {/* 3. Modular Motion Tracking Subsystem */}
+      <div className="space-y-2.5 p-2.5 rounded bg-callisto-surface border border-callisto-border">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-violet-400 uppercase tracking-wider text-[10px] flex items-center gap-1">
+            <Crosshair className="w-3.5 h-3.5" />
+            Motion Tracking ({(selectedClip.motion_trackers ?? []).length})
+          </span>
+          <button
+            type="button"
+            onClick={() => onRunMotionTracker('Subject Point Track')}
+            className="px-2 py-0.5 rounded bg-violet-600/30 hover:bg-violet-600 text-violet-200 hover:text-white text-[10px]"
+          >
+            + Track Point
+          </button>
+        </div>
+
+        {(selectedClip.motion_trackers ?? []).length === 0 ? (
+          <p className="text-[11px] text-callisto-muted">
+            Solve a planar point trajectory and bind it to Transform X/Y or Mask paths.
+          </p>
+        ) : (
+          (selectedClip.motion_trackers ?? []).map((tracker) => (
+            <div
+              key={tracker.id}
+              className="p-2 rounded bg-callisto-bg border border-callisto-border flex items-center justify-between text-[10px]"
+            >
+              <div>
+                <p className="font-semibold text-white">{tracker.name}</p>
+                <p className="font-mono text-callisto-muted">
+                  {tracker.samples.length} samples · Kind: {tracker.target_kind}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onApplyMotionTrackToTransform(tracker.id)}
+                className="px-2 py-1 rounded bg-callisto-elevated hover:bg-violet-600 text-violet-300 hover:text-white"
+              >
+                Apply to Transform
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* 4. Variable Speed Ramping Curve */}
       <div className="space-y-2.5 p-2.5 rounded bg-callisto-surface border border-callisto-border">
         <div className="flex items-center justify-between">
           <span className="font-semibold text-cyan-400 uppercase tracking-wider text-[10px] flex items-center gap-1">

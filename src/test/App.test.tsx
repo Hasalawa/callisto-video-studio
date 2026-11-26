@@ -566,6 +566,26 @@ describe('Callisto Video Studio — Phase 1-3 Verification Suite', () => {
     expect(eval25.chroma_key?.key_color_hex).toBe('#00FF00');
     expect(eval25.color.gain?.r).toBeCloseTo(0.15, 2);
 
+    // 4b. Verify Blend Mode, PiP Preset, and Modular Motion Tracking trajectory binding
+    useProjectStore.getState().setBlendModeOnSelectedClip('Screen');
+    useProjectStore.getState().applyPipPresetOnSelectedClip('BottomRight');
+    useProjectStore
+      .getState()
+      .runMotionTrackerOnSelectedClip('Subject Point Track');
+    const clipWithTracker =
+      useProjectStore.getState().project.sequences[0].tracks[2].clips[0];
+    expect(clipWithTracker.blend_mode).toBe('Screen');
+    expect(clipWithTracker.transform.scale_x).toBe(32);
+    expect(clipWithTracker.motion_trackers?.length).toBe(1);
+
+    const trackerId = clipWithTracker.motion_trackers![0].id;
+    useProjectStore.getState().applyMotionTrackToTransform(trackerId);
+    expect(
+      useProjectStore.getState().project.sequences[0].tracks[2].clips[0].keyframes.some(
+        (k) => k.property === 'transform.position_x'
+      )
+    ).toBe(true);
+
     // 5. Toggle Lumetri Luma/RGB Parade Scopes overlay in Program Monitor
     const scopesBtn = screen.getByText('Scopes');
     fireEvent.click(scopesBtn);

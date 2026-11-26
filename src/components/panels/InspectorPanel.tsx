@@ -65,6 +65,18 @@ export const InspectorPanel: React.FC = () => {
   const setMotionShapeOnSelectedClip = useProjectStore(
     (s) => s.setMotionShapeOnSelectedClip
   );
+  const setBlendModeOnSelectedClip = useProjectStore(
+    (s) => s.setBlendModeOnSelectedClip
+  );
+  const applyPipPresetOnSelectedClip = useProjectStore(
+    (s) => s.applyPipPresetOnSelectedClip
+  );
+  const runMotionTrackerOnSelectedClip = useProjectStore(
+    (s) => s.runMotionTrackerOnSelectedClip
+  );
+  const applyMotionTrackToTransform = useProjectStore(
+    (s) => s.applyMotionTrackToTransform
+  );
 
   const inspectorTab = useWorkspaceStore((s) => s.inspectorTab);
   const setInspectorTab = useWorkspaceStore((s) => s.setInspectorTab);
@@ -215,12 +227,17 @@ export const InspectorPanel: React.FC = () => {
               selectedClip={selectedClip}
               evaluatedNow={evaluatedNow}
               playheadFrame={playheadFrame}
+              onSetBlendMode={setBlendModeOnSelectedClip}
+              onApplyPipPreset={applyPipPresetOnSelectedClip}
               onAddMask={addMaskToSelectedClip}
               onUpdateMask={updateMaskOnSelectedClip}
               onRemoveMask={removeMaskFromSelectedClip}
               onSetChromaKey={setChromaKeyOnSelectedClip}
               onAddSpeedRampPoint={addSpeedRampPointOnSelectedClip}
               onRemoveSpeedRampPoint={removeSpeedRampPointFromSelectedClip}
+              onRunMotionTracker={runMotionTrackerOnSelectedClip}
+              onApplyMotionTrackToTransform={applyMotionTrackToTransform}
+              onAddKeyframe={handleAddKeyframe}
             />
           )}
 

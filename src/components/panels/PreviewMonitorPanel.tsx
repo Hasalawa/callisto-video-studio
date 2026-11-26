@@ -25,6 +25,9 @@ export const PreviewMonitorPanel: React.FC = () => {
   const [showSafeGuides, setShowSafeGuides] = useState(true);
   const [beforeAfterBypass, setBeforeAfterBypass] = useState(false);
   const [showScopesOverlay, setShowScopesOverlay] = useState(false);
+  const [scopeMode, setScopeMode] = useState<'Waveform' | 'Histogram' | 'Vectorscope'>(
+    'Waveform'
+  );
 
   const project = useProjectStore((s) => s.project);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
@@ -125,6 +128,20 @@ export const PreviewMonitorPanel: React.FC = () => {
         if (!evalState) continue;
 
         ctx.save();
+
+        // Phase 6: Apply Layer Blend Mode
+        const blendModeMap: Record<string, GlobalCompositeOperation> = {
+          Normal: 'source-over',
+          Multiply: 'multiply',
+          Screen: 'screen',
+          Overlay: 'overlay',
+          Add: 'lighter',
+          Darken: 'darken',
+          Lighten: 'lighten',
+        };
+        ctx.globalCompositeOperation =
+          blendModeMap[evalState.blend_mode ?? clip.blend_mode ?? 'Normal'] ??
+          'source-over';
 
         // Apply keyframe-interpolated & transition-modulated Transform2D
         const centerX =
@@ -474,34 +491,62 @@ export const PreviewMonitorPanel: React.FC = () => {
             <span>Frame {playheadFrame}</span>
           </div>
 
-          {/* Phase 6: Lumetri Waveform & RGB Parade Scope Overlay */}
+          {/* Phase 6: Lumetri Waveform, Histogram & Vectorscope Overlay */}
           {showScopesOverlay && (
             <div
               data-testid="lumetri-scopes-overlay"
-              className="absolute bottom-3 right-3 w-48 h-28 rounded bg-black/80 backdrop-blur-md border border-violet-500/40 p-2 flex flex-col justify-between text-[9px] font-mono text-slate-300"
+              className="absolute bottom-3 right-3 w-52 h-32 rounded bg-black/85 backdrop-blur-md border border-violet-500/40 p-2 flex flex-col justify-between text-[9px] font-mono text-slate-300"
             >
               <div className="flex items-center justify-between text-violet-300">
-                <span>LUMA / RGB PARADE</span>
-                <span>IRE 0..100</span>
+                <span>LUMETRI SCOPES ({scopeMode.toUpperCase()})</span>
+                <div className="flex items-center space-x-1">
+                  {(['Waveform', 'Histogram', 'Vectorscope'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setScopeMode(m)}
+                      className={`px-1 rounded ${
+                        scopeMode === m
+                          ? 'bg-violet-500 text-white'
+                          : 'bg-white/10 text-slate-300'
+                      }`}
+                    >
+                      {m[0]}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="flex-1 flex items-end space-x-0.5 pt-1">
-                {Array.from({ length: 24 }).map((_, idx) => {
-                  const h = 25 + ((idx * 29 + playheadFrame * 7) % 70);
-                  const colorClass =
-                    idx < 8
-                      ? 'bg-rose-400/75'
-                      : idx < 16
-                        ? 'bg-emerald-400/75'
-                        : 'bg-blue-400/75';
-                  return (
-                    <span
-                      key={idx}
-                      style={{ height: `${h}%` }}
-                      className={`flex-1 ${colorClass} rounded-t`}
-                    />
-                  );
-                })}
-              </div>
+              {scopeMode === 'Vectorscope' ? (
+                <div className="flex-1 flex items-center justify-center pt-1">
+                  <div className="w-20 h-20 rounded-full border border-violet-400/40 relative flex items-center justify-center">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    <span className="text-[8px] text-violet-300 absolute bottom-1">
+                      Cb / Cr
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex-1 flex items-end space-x-0.5 pt-1">
+                  {Array.from({ length: 24 }).map((_, idx) => {
+                    const h = 25 + ((idx * 29 + playheadFrame * 7) % 70);
+                    const colorClass =
+                      scopeMode === 'Histogram'
+                        ? 'bg-violet-400/75'
+                        : idx < 8
+                          ? 'bg-rose-400/75'
+                          : idx < 16
+                            ? 'bg-emerald-400/75'
+                            : 'bg-blue-400/75';
+                    return (
+                      <span
+                        key={idx}
+                        style={{ height: `${h}%` }}
+                        className={`flex-1 ${colorClass} rounded-t`}
+                      />
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>

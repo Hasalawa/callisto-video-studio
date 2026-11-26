@@ -30,6 +30,39 @@ pub enum TrackKind {
     Text,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlendMode {
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Add,
+    Darken,
+    Lighten,
+}
+
+impl Default for BlendMode {
+    fn default() -> Self {
+        Self::Normal
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MotionTrackSample {
+    pub frame_offset: i64,
+    pub x: f64,
+    pub y: f64,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MotionTrackPath {
+    pub id: String,
+    pub name: String,
+    pub target_kind: String,
+    pub samples: Vec<MotionTrackSample>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Transform2D {
     pub position_x: f64,
@@ -379,6 +412,8 @@ pub struct EvaluatedClipState {
     pub local_frame: i64,
     pub source_frame: i64,
     pub effective_speed: f64,
+    #[serde(default)]
+    pub blend_mode: BlendMode,
     pub transform: Transform2D,
     pub crop: CropRect,
     pub color: ColorGrading,
@@ -407,6 +442,8 @@ pub struct Clip {
     pub reverse: bool,
     #[serde(default)]
     pub freeze_frame: Option<i64>,
+    #[serde(default)]
+    pub blend_mode: BlendMode,
     pub transform: Transform2D,
     pub crop: CropRect,
     pub color: ColorGrading,
@@ -418,6 +455,8 @@ pub struct Clip {
     pub chroma_key: Option<ChromaKeyConfig>,
     #[serde(default)]
     pub motion_shape: Option<MotionGraphicShape>,
+    #[serde(default)]
+    pub motion_trackers: Vec<MotionTrackPath>,
     pub effects: Vec<EffectInstance>,
     pub keyframes: Vec<KeyframePoint>,
     pub transition_in: Option<TransitionSpec>,
@@ -457,6 +496,7 @@ impl Clip {
             speed_ramp: Vec::new(),
             reverse: false,
             freeze_frame: None,
+            blend_mode: BlendMode::Normal,
             transform: Transform2D::default(),
             crop: CropRect::default(),
             color: ColorGrading::default(),
@@ -465,6 +505,7 @@ impl Clip {
             masks: Vec::new(),
             chroma_key: None,
             motion_shape: None,
+            motion_trackers: Vec::new(),
             effects: Vec::new(),
             keyframes: Vec::new(),
             transition_in: None,
@@ -776,18 +817,55 @@ impl Clip {
             .evaluate_property("audio.pan", local_frame, self.audio.pan)
             .clamp(-100.0, 100.0);
 
+        // 6. Evaluate keyframed mask animations (center_x, center_y, width_pct, height_pct, feather_px)
+        let active_masks: Vec<MaskShape> = self
+            .masks
+            .iter()
+            .filter(|m| m.enabled)
+            .map(|m| {
+                let mut animated = m.clone();
+                animated.center_x = self.evaluate_property(
+                    &format!("mask.{}.center_x", m.id),
+                    local_frame,
+                    m.center_x,
+                );
+                animated.center_y = self.evaluate_property(
+                    &format!("mask.{}.center_y", m.id),
+                    local_frame,
+                    m.center_y,
+                );
+                animated.width_pct = self.evaluate_property(
+                    &format!("mask.{}.width_pct", m.id),
+                    local_frame,
+                    m.width_pct,
+                );
+                animated.height_pct = self.evaluate_property(
+                    &format!("mask.{}.height_pct", m.id),
+                    local_frame,
+                    m.height_pct,
+                );
+                animated.feather_px = self.evaluate_property(
+                    &format!("mask.{}.feather_px", m.id),
+                    local_frame,
+                    m.feather_px,
+                );
+                animated
+            })
+            .collect();
+
         Some(EvaluatedClipState {
             clip_id: self.id.clone(),
             local_frame,
             source_frame,
             effective_speed,
+            blend_mode: self.blend_mode,
             transform,
             crop: self.crop.clone(),
             color,
             audio_linear_gain,
             audio_pan,
             transition_progress,
-            active_masks: self.masks.iter().filter(|m| m.enabled).cloned().collect(),
+            active_masks,
             chroma_key: self.chroma_key.as_ref().filter(|ck| ck.enabled).cloned(),
             nested_sequence_id: self.nested_sequence_id.clone(),
         })

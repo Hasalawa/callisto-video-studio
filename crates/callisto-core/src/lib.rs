@@ -20,10 +20,11 @@ pub use ai::{
 pub use command::{CommandHistory, TimelineCommand};
 pub use editing_subsystems::{
     AudioEditingSubsystem, AudioMeterReading, BuiltinEffectKind, ColorGradingSubsystem,
-    CompositedFrameDescriptor, CompositedLayerDescriptor, CompositingSubsystem, CropSubsystem,
-    EffectEvaluationStrategy, EffectsSubsystem, EvaluatedEffectStackSummary,
-    FrameInterpolationMode, KeyframeSubsystem, SpeedSubsystem, TextGraphicsSubsystem,
-    TransformSubsystem, TransitionSubsystem,
+    ColorScopeAnalyzer, CompositedFrameDescriptor, CompositedLayerDescriptor,
+    CompositingSubsystem, CropSubsystem, EffectEvaluationStrategy, EffectsSubsystem,
+    EvaluatedEffectStackSummary, FrameInterpolationMode, FrameScopeReport, KeyframeSubsystem,
+    MotionTrackerSubsystem, SpeedSubsystem, TextGraphicsSubsystem, TransformSubsystem,
+    TransitionSubsystem, VectorscopePoint,
 };
 pub use error::{CallistoError, CallistoResult};
 pub use media::{MediaAsset, MediaKind, MissingMediaReport, ProxyStatus};
@@ -58,10 +59,11 @@ pub use render::{
 pub use service::{BackupInfo, ProjectService};
 pub use time::{FrameRate, TimeRange, TimelinePosition};
 pub use timeline::{
-    AudioProperties, ChromaKeyConfig, Clip, ClipSource, ColorGrading, ColorWheelOffset, CropRect,
-    EffectInstance, EvaluatedClipState, Keyframe, KeyframePoint, MaskShape, MaskShapeKind,
-    MotionGraphicShape, RgbCurvePoint, Sequence, SnapResult, SpeedRampPoint, TextOverlayStyle,
-    Timeline, TimelineMarker, Track, TrackKind, Transform2D, Transition, TransitionSpec,
+    AudioProperties, BlendMode, ChromaKeyConfig, Clip, ClipSource, ColorGrading, ColorWheelOffset,
+    CropRect, EffectInstance, EvaluatedClipState, Keyframe, KeyframePoint, MaskShape,
+    MaskShapeKind, MotionGraphicShape, MotionTrackPath, MotionTrackSample, RgbCurvePoint,
+    Sequence, SnapResult, SpeedRampPoint, TextOverlayStyle, Timeline, TimelineMarker, Track,
+    TrackKind, Transform2D, Transition, TransitionSpec,
 };
 
 #[cfg(test)]
@@ -1550,5 +1552,107 @@ mod tests {
         let probed_wav = probe_media_file(&wav_out, MediaKind::Audio).expect("probe exported WAV");
         assert_eq!(probed_wav.sample_rate, Some(48000));
         assert_eq!(probed_wav.audio_channels, Some(2));
+    }
+
+    #[test]
+    fn test_phase6_complete_blend_modes_animated_masks_motion_tracking_recovery_circular_nesting_guard_and_scopes() {
+        let mut project =
+            ProjectDocument::new("Phase 6 Complete VFX Suite", ProjectSettings::default()).unwrap();
+
+        let mut clip1 = Clip::new("Foreground VFX Layer", None, 0, 120, None).unwrap();
+        let clip1_id = clip1.id.clone();
+
+        // 1. Blend Modes & Picture-in-Picture (PiP) Preset
+        CompositingSubsystem::set_blend_mode(&mut clip1, BlendMode::Screen);
+        assert_eq!(clip1.blend_mode, BlendMode::Screen);
+        CompositingSubsystem::apply_pip_preset(&mut clip1, "BottomRight");
+        assert_eq!(clip1.transform.scale_x, 32.0);
+        assert!(clip1.transform.position_x > 0.0);
+        assert!(clip1.transform.position_y > 0.0);
+
+        // 2. Keyframe-Animated Shape Mask (center_x 0.2 -> 0.8 and feather_px 10 -> 40 over 0..100f)
+        clip1.masks.push(MaskShape {
+            id: "mask-anim-1".to_string(),
+            name: "Animated Tracking Mask".to_string(),
+            kind: MaskShapeKind::Polygon,
+            enabled: true,
+            inverted: false,
+            center_x: 0.2,
+            center_y: 0.5,
+            width_pct: 50.0,
+            height_pct: 50.0,
+            feather_px: 10.0,
+            opacity_pct: 100.0,
+            expansion_px: 0.0,
+        });
+        clip1.upsert_keyframe("mask.mask-anim-1.center_x", 0, 0.2, "Linear");
+        clip1.upsert_keyframe("mask.mask-anim-1.center_x", 100, 0.8, "Linear");
+        clip1.upsert_keyframe("mask.mask-anim-1.feather_px", 0, 10.0, "Linear");
+        clip1.upsert_keyframe("mask.mask-anim-1.feather_px", 100, 40.0, "Linear");
+
+        let eval_f50 = clip1.evaluate_at_timeline_frame(50).expect("eval f50");
+        assert_eq!(eval_f50.blend_mode, BlendMode::Screen);
+        assert!((eval_f50.active_masks[0].center_x - 0.5).abs() < 1e-4);
+        assert!((eval_f50.active_masks[0].feather_px - 25.0).abs() < 1e-4);
+
+        // 3. Modular Motion Tracking Subsystem: Solve trajectory, simulate dropout, recover, and apply to Transform & Mask
+        let mut track_path =
+            MotionTrackerSubsystem::track_point_path(&mut clip1, "Subject Head Track", 0.5, 0.5, 4);
+        assert!(track_path.samples.len() >= 10);
+
+        // Simulate a low-confidence occluded sample in the middle of the track
+        let mid_idx = track_path.samples.len() / 2;
+        track_path.samples[mid_idx].confidence = 0.12;
+        track_path.samples[mid_idx].x = 999.0;
+
+        let recovered_count =
+            MotionTrackerSubsystem::recover_lost_track_samples(&mut track_path, 0.75);
+        assert_eq!(recovered_count, 1);
+        assert!(track_path.samples[mid_idx].confidence >= 0.75);
+        assert!(track_path.samples[mid_idx].x < 500.0);
+
+        let tracker_id = track_path.id.clone();
+        clip1.motion_trackers[0] = track_path;
+
+        let applied_tf =
+            MotionTrackerSubsystem::apply_track_to_transform(&mut clip1, &tracker_id)
+                .expect("apply track to transform");
+        assert!(applied_tf >= 10);
+
+        let applied_mask =
+            MotionTrackerSubsystem::apply_track_to_mask(&mut clip1, &tracker_id, "mask-anim-1")
+                .expect("apply track to mask");
+        assert!(applied_mask >= 10);
+
+        project.active_sequence_mut().tracks[2].clips.push(clip1);
+
+        // 4. Advanced Color Scope Analyzer: Waveform (24 cols), Histogram (16 bins), Vectorscope
+        let scopes = ColorScopeAnalyzer::analyze_frame_scopes(project.active_sequence(), 50);
+        assert_eq!(scopes.luma_waveform_ire.len(), 24);
+        assert_eq!(scopes.luma_histogram_bins.len(), 16);
+        assert!(!scopes.vectorscope_points.is_empty());
+
+        // 5. Circular Nested Sequence Prevention Guard (Seq A -> Seq B -> Seq A must be rejected)
+        let seq_a_id = project.sequences[0].id.clone();
+        let seq_b_id = project
+            .create_nested_sequence(&[clip1_id], "Sub-Sequence B")
+            .expect("create Sub-Sequence B");
+
+        // Self-nesting Seq A -> Seq A must be detected and rejected
+        assert!(project.would_create_circular_nesting(&seq_a_id, &seq_a_id));
+        // Since Seq A already nests Seq B, nesting Seq A inside Seq B would form a cycle (Seq B -> Seq A -> Seq B)
+        assert!(project.would_create_circular_nesting(&seq_b_id, &seq_a_id));
+
+        let seq_b_track_id = project
+            .sequences
+            .iter()
+            .find(|s| s.id == seq_b_id)
+            .unwrap()
+            .tracks[2]
+            .id
+            .clone();
+        assert!(project
+            .link_nested_sequence_clip(&seq_b_id, &seq_b_track_id, &seq_a_id, 0)
+            .is_err());
     }
 }

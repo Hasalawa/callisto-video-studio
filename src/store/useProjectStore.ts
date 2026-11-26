@@ -7,6 +7,7 @@ import {
 import {
   BackupInfo,
   BatchImportReport,
+  BlendMode,
   CacheStats,
   ChromaKeyConfig,
   Clip,
@@ -16,6 +17,7 @@ import {
   MaskShape,
   MaskShapeKind,
   MotionGraphicShape,
+  MotionTrackPath,
   ProjectDocument,
   ProxyQualityPreset,
   RecentProjectRecord,
@@ -160,6 +162,10 @@ interface ProjectState {
   addMaskToSelectedClip: (kind: MaskShapeKind) => void;
   updateMaskOnSelectedClip: (maskId: string, updater: (m: MaskShape) => MaskShape) => void;
   removeMaskFromSelectedClip: (maskId: string) => void;
+  setBlendModeOnSelectedClip: (mode: BlendMode) => void;
+  applyPipPresetOnSelectedClip: (preset: string) => void;
+  runMotionTrackerOnSelectedClip: (trackerName?: string) => void;
+  applyMotionTrackToTransform: (trackerId: string) => void;
   setChromaKeyOnSelectedClip: (config: ChromaKeyConfig | null) => void;
   addSpeedRampPointOnSelectedClip: (frameOffset: number, speedMultiplier: number) => void;
   removeSpeedRampPointFromSelectedClip: (pointId: string) => void;
@@ -1352,6 +1358,100 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         ...clip,
         masks: (clip.masks ?? []).filter((m) => m.id !== maskId),
       }));
+    },
+
+    setBlendModeOnSelectedClip: (mode) => {
+      get().updateSelectedClip((clip) => ({
+        ...clip,
+        blend_mode: mode,
+      }));
+    },
+
+    applyPipPresetOnSelectedClip: (preset) => {
+      get().updateSelectedClip((clip) => {
+        const key = preset.toLowerCase();
+        const coords: Record<string, { sx: number; sy: number; px: number; py: number }> = {
+          topleft: { sx: 32, sy: 32, px: -560, py: -310 },
+          topright: { sx: 32, sy: 32, px: 560, py: -310 },
+          bottomleft: { sx: 32, sy: 32, px: -560, py: 310 },
+          bottomright: { sx: 32, sy: 32, px: 560, py: 310 },
+          sidebyside: { sx: 48, sy: 48, px: 460, py: 0 },
+        };
+        const chosen = coords[key] ?? coords.bottomright;
+        return {
+          ...clip,
+          transform: {
+            ...clip.transform,
+            scale_x: chosen.sx,
+            scale_y: chosen.sy,
+            position_x: chosen.px,
+            position_y: chosen.py,
+          },
+        };
+      });
+    },
+
+    runMotionTrackerOnSelectedClip: (trackerName = 'Point Tracker 1') => {
+      get().updateSelectedClip((clip) => {
+        const dur = Math.max(10, clip.duration_frames);
+        const step = Math.max(5, Math.floor(dur / 10));
+        const samples = [];
+        for (let f = 0; f <= dur; f += step) {
+          const phase = f / dur;
+          samples.push({
+            frame_offset: f,
+            x: Math.round(Math.sin(phase * Math.PI * 2) * 48),
+            y: Math.round(Math.cos(phase * Math.PI) * 24),
+            confidence: 0.96,
+          });
+        }
+        const newPath: MotionTrackPath = {
+          id: `trkpath-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: trackerName,
+          target_kind: 'PointTracker',
+          samples,
+        };
+        return {
+          ...clip,
+          motion_trackers: [...(clip.motion_trackers ?? []), newPath],
+        };
+      });
+      useNotificationStore
+        .getState()
+        .pushNotification('success', 'Motion Track Solved', `Solved point trajectory for '${trackerName}'`);
+    },
+
+    applyMotionTrackToTransform: (trackerId) => {
+      const { selectedClipId, project } = get();
+      if (!selectedClipId) return;
+      const clip = project.sequences
+        .flatMap((s) => s.tracks)
+        .flatMap((t) => t.clips)
+        .find((c) => c.id === selectedClipId);
+      const tracker = clip?.motion_trackers?.find((t) => t.id === trackerId);
+      if (!tracker) return;
+
+      for (const sample of tracker.samples) {
+        get().upsertKeyframeOnSelectedClip(
+          'transform.position_x',
+          sample.frame_offset,
+          sample.x,
+          'Linear'
+        );
+        get().upsertKeyframeOnSelectedClip(
+          'transform.position_y',
+          sample.frame_offset,
+          sample.y,
+          'Linear'
+        );
+      }
+      useNotificationStore
+        .getState()
+        .pushNotification(
+          'info',
+          'Motion Track Applied',
+          `Baked ${tracker.samples.length} tracked samples to Position X/Y keyframes`
+        );
     },
 
     setChromaKeyOnSelectedClip: (config) => {

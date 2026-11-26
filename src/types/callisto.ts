@@ -5,6 +5,29 @@ export type ActiveTool = 'select' | 'split' | 'trim' | 'crop' | 'text' | 'shape'
 export type PlaybackQuality = 'Full' | 'Half' | 'Quarter';
 export type InspectorTab = 'transform' | 'effects' | 'color' | 'audio' | 'text' | 'vfx';
 export type MaskShapeKind = 'Rectangle' | 'Ellipse' | 'Polygon';
+export type BlendMode =
+  | 'Normal'
+  | 'Multiply'
+  | 'Screen'
+  | 'Overlay'
+  | 'Add'
+  | 'Darken'
+  | 'Lighten';
+export type ScopeViewMode = 'Waveform' | 'Histogram' | 'Vectorscope';
+
+export interface MotionTrackSample {
+  frame_offset: number;
+  x: number;
+  y: number;
+  confidence: number;
+}
+
+export interface MotionTrackPath {
+  id: string;
+  name: string;
+  target_kind: string;
+  samples: MotionTrackSample[];
+}
 
 export interface FrameRate {
   num: number;
@@ -266,6 +289,7 @@ export interface EvaluatedClipState {
   local_frame: number;
   source_frame: number;
   effective_speed?: number;
+  blend_mode?: BlendMode;
   transform: Transform2D;
   crop: CropRect;
   color: ColorGrading;
@@ -346,6 +370,7 @@ export interface Clip {
   speed_ramp?: SpeedRampPoint[];
   reverse: boolean;
   freeze_frame?: number | null;
+  blend_mode?: BlendMode;
   transform: Transform2D;
   crop: CropRect;
   color: ColorGrading;
@@ -354,6 +379,7 @@ export interface Clip {
   masks?: MaskShape[];
   chroma_key?: ChromaKeyConfig | null;
   motion_shape?: MotionGraphicShape | null;
+  motion_trackers?: MotionTrackPath[];
   effects: EffectInstance[];
   keyframes: KeyframePoint[];
   transition_in: TransitionSpec | null;

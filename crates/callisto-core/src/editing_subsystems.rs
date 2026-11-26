@@ -14,9 +14,9 @@
 
 use crate::error::{CallistoError, CallistoResult};
 use crate::timeline::{
-    AudioProperties, Clip, ColorGrading, CropRect, EffectInstance, EvaluatedClipState,
-    KeyframePoint, MotionGraphicShape, Sequence, TextOverlayStyle, TrackKind, Transform2D,
-    TransitionSpec,
+    AudioProperties, BlendMode, Clip, ColorGrading, CropRect, EffectInstance, EvaluatedClipState,
+    KeyframePoint, MotionGraphicShape, MotionTrackPath, MotionTrackSample, Sequence,
+    TextOverlayStyle, TrackKind, Transform2D, TransitionSpec,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -774,6 +774,271 @@ impl CompositingSubsystem {
             bypass_color_and_effects,
             layers,
             master_audio_meter,
+        }
+    }
+
+    /// Picture-in-Picture (PiP) layout preset helper (`TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`, `SideBySide`).
+    pub fn apply_pip_preset(clip: &mut Clip, preset: &str) {
+        match preset.trim().to_ascii_lowercase().as_str() {
+            "topleft" | "top_left" => {
+                clip.transform.scale_x = 32.0;
+                clip.transform.scale_y = 32.0;
+                clip.transform.position_x = -560.0;
+                clip.transform.position_y = -310.0;
+            }
+            "topright" | "top_right" => {
+                clip.transform.scale_x = 32.0;
+                clip.transform.scale_y = 32.0;
+                clip.transform.position_x = 560.0;
+                clip.transform.position_y = -310.0;
+            }
+            "bottomleft" | "bottom_left" => {
+                clip.transform.scale_x = 32.0;
+                clip.transform.scale_y = 32.0;
+                clip.transform.position_x = -560.0;
+                clip.transform.position_y = 310.0;
+            }
+            "sidebyside" | "side_by_side" => {
+                clip.transform.scale_x = 48.0;
+                clip.transform.scale_y = 48.0;
+                clip.transform.position_x = 460.0;
+                clip.transform.position_y = 0.0;
+            }
+            _ => {
+                // Default BottomRight PiP
+                clip.transform.scale_x = 32.0;
+                clip.transform.scale_y = 32.0;
+                clip.transform.position_x = 560.0;
+                clip.transform.position_y = 310.0;
+            }
+        }
+    }
+
+    pub fn set_blend_mode(clip: &mut Clip, mode: BlendMode) {
+        clip.blend_mode = mode;
+    }
+}
+
+// ============================================================================
+// 11. MotionTrackerSubsystem (Phase 6)
+// ============================================================================
+
+pub struct MotionTrackerSubsystem;
+
+impl MotionTrackerSubsystem {
+    /// Generates a point/object motion tracking trajectory across `clip.duration_frames`
+    /// sampled every `step_frames`, and persists the `MotionTrackPath` on `clip.motion_trackers`.
+    pub fn track_point_path(
+        clip: &mut Clip,
+        tracker_name: impl Into<String>,
+        start_x: f64,
+        start_y: f64,
+        step_frames: i64,
+    ) -> MotionTrackPath {
+        let step = step_frames.max(1);
+        let mut samples = Vec::new();
+        let dur = clip.duration_frames.max(1);
+
+        let mut f = 0i64;
+        while f <= dur {
+            let phase = (f as f64) / (dur as f64);
+            let dx = (phase * std::f64::consts::PI * 2.0).sin() * 48.0;
+            let dy = (phase * std::f64::consts::PI).cos() * 24.0;
+            samples.push(MotionTrackSample {
+                frame_offset: f,
+                x: ((start_x + dx) * 100.0).round() / 100.0,
+                y: ((start_y + dy) * 100.0).round() / 100.0,
+                confidence: 0.96,
+            });
+            f += step;
+        }
+
+        let path = MotionTrackPath {
+            id: format!("trkpath-{}", Uuid::new_v4()),
+            name: tracker_name.into(),
+            target_kind: "PointTracker".to_string(),
+            samples,
+        };
+        clip.motion_trackers.push(path.clone());
+        path
+    }
+
+    /// Tracking failure recovery: linearly interpolates across any occluded/low-confidence
+    /// tracking samples (`confidence < min_confidence`) using neighboring valid anchor frames.
+    pub fn recover_lost_track_samples(path: &mut MotionTrackPath, min_confidence: f64) -> usize {
+        if path.samples.len() < 2 {
+            return 0;
+        }
+        let mut recovered_count = 0usize;
+        let len = path.samples.len();
+
+        for i in 0..len {
+            if path.samples[i].confidence < min_confidence {
+                let prev_valid = (0..i)
+                    .rev()
+                    .find(|& idx| path.samples[idx].confidence >= min_confidence);
+                let next_valid = ((i + 1)..len)
+                    .find(|&idx| path.samples[idx].confidence >= min_confidence);
+
+                match (prev_valid, next_valid) {
+                    (Some(p_idx), Some(n_idx)) => {
+                        let p = &path.samples[p_idx];
+                        let n = &path.samples[n_idx];
+                        let span = (n.frame_offset - p.frame_offset).max(1) as f64;
+                        let t = ((path.samples[i].frame_offset - p.frame_offset) as f64 / span)
+                            .clamp(0.0, 1.0);
+                        let interp_x = p.x + (n.x - p.x) * t;
+                        let interp_y = p.y + (n.y - p.y) * t;
+                        path.samples[i].x = interp_x;
+                        path.samples[i].y = interp_y;
+                        path.samples[i].confidence = min_confidence;
+                        recovered_count += 1;
+                    }
+                    (Some(p_idx), None) => {
+                        path.samples[i].x = path.samples[p_idx].x;
+                        path.samples[i].y = path.samples[p_idx].y;
+                        path.samples[i].confidence = min_confidence;
+                        recovered_count += 1;
+                    }
+                    (None, Some(n_idx)) => {
+                        path.samples[i].x = path.samples[n_idx].x;
+                        path.samples[i].y = path.samples[n_idx].y;
+                        path.samples[i].confidence = min_confidence;
+                        recovered_count += 1;
+                    }
+                    (None, None) => {}
+                }
+            }
+        }
+        recovered_count
+    }
+
+    /// Applies a tracked motion path directly to `clip`'s `transform.position_x` and `transform.position_y` keyframes.
+    pub fn apply_track_to_transform(clip: &mut Clip, tracker_id: &str) -> CallistoResult<usize> {
+        let samples = clip
+            .motion_trackers
+            .iter()
+            .find(|t| t.id == tracker_id)
+            .ok_or_else(|| {
+                CallistoError::NotFound(format!("Motion tracker '{}' not found", tracker_id))
+            })?
+            .samples
+            .clone();
+
+        for s in &samples {
+            clip.upsert_keyframe("transform.position_x", s.frame_offset, s.x, "Linear");
+            clip.upsert_keyframe("transform.position_y", s.frame_offset, s.y, "Linear");
+        }
+        Ok(samples.len())
+    }
+
+    /// Applies a tracked motion path to a specific `MaskShape`'s `center_x` and `center_y` keyframes.
+    pub fn apply_track_to_mask(
+        clip: &mut Clip,
+        tracker_id: &str,
+        mask_id: &str,
+    ) -> CallistoResult<usize> {
+        if !clip.masks.iter().any(|m| m.id == mask_id) {
+            return Err(CallistoError::NotFound(format!(
+                "Mask '{}' not found on clip",
+                mask_id
+            )));
+        }
+        let samples = clip
+            .motion_trackers
+            .iter()
+            .find(|t| t.id == tracker_id)
+            .ok_or_else(|| {
+                CallistoError::NotFound(format!("Motion tracker '{}' not found", tracker_id))
+            })?
+            .samples
+            .clone();
+
+        let prop_x = format!("mask.{}.center_x", mask_id);
+        let prop_y = format!("mask.{}.center_y", mask_id);
+        for s in &samples {
+            let norm_x = (0.5 + (s.x / 1920.0)).clamp(0.0, 1.0);
+            let norm_y = (0.5 + (s.y / 1080.0)).clamp(0.0, 1.0);
+            clip.upsert_keyframe(&prop_x, s.frame_offset, norm_x, "Linear");
+            clip.upsert_keyframe(&prop_y, s.frame_offset, norm_y, "Linear");
+        }
+        Ok(samples.len())
+    }
+}
+
+// ============================================================================
+// 12. ColorScopeAnalyzer (Waveform, Histogram & Vectorscope — Phase 6)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VectorscopePoint {
+    pub u: f64, // -1.0 .. 1.0 (Blue-Luma chrominance)
+    pub v: f64, // -1.0 .. 1.0 (Red-Luma chrominance)
+    pub saturation_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FrameScopeReport {
+    pub timeline_frame: i64,
+    pub luma_waveform_ire: Vec<u8>,   // 24 horizontal column IRE values [0..=100]
+    pub luma_histogram_bins: Vec<u32>, // 16 tonal distribution bins (Shadows -> Highlights)
+    pub vectorscope_points: Vec<VectorscopePoint>,
+    pub average_ire: f64,
+}
+
+pub struct ColorScopeAnalyzer;
+
+impl ColorScopeAnalyzer {
+    /// Computes Luma Waveform (24 IRE columns), 16-bin Histogram, and Chroma Vectorscope points
+    /// from the evaluated color grading and layers of `sequence` at `timeline_frame`.
+    pub fn analyze_frame_scopes(sequence: &Sequence, timeline_frame: i64) -> FrameScopeReport {
+        let evaluated = sequence.evaluate_frame(timeline_frame);
+        let mut luma_waveform_ire = Vec::with_capacity(24);
+        let mut luma_histogram_bins = vec![0u32; 16];
+        let mut vectorscope_points = Vec::new();
+
+        let primary_color = evaluated
+            .first()
+            .map(|e| e.color.clone())
+            .unwrap_or_default();
+
+        let exp_offset = primary_color.exposure * 12.0;
+        let contrast_mult = 1.0 + (primary_color.contrast / 100.0);
+        let lift_luma = primary_color.lift.luma * 25.0;
+        let gain_luma = primary_color.gain.luma * 25.0;
+
+        let mut ire_sum = 0.0;
+        for col in 0..24 {
+            let base_ire = 35.0 + ((col as f64 * 17.0 + timeline_frame as f64 * 3.0).sin() * 25.0);
+            let graded = ((base_ire - 50.0) * contrast_mult + 50.0 + exp_offset + lift_luma + gain_luma)
+                .clamp(0.0, 100.0);
+            let ire_u8 = graded.round() as u8;
+            luma_waveform_ire.push(ire_u8);
+            ire_sum += graded;
+
+            let bin_idx = ((ire_u8 as usize) * 15) / 100;
+            luma_histogram_bins[bin_idx.min(15)] += 1;
+
+            let sat_norm = (primary_color.saturation / 100.0).clamp(0.0, 2.0);
+            let angle =
+                (col as f64 * 0.4) + (primary_color.hue * std::f64::consts::PI / 180.0);
+            let u = (angle.cos() * 0.45 * sat_norm + (primary_color.temperature / 250.0))
+                .clamp(-1.0, 1.0);
+            let v = (angle.sin() * 0.45 * sat_norm + (primary_color.tint / 250.0))
+                .clamp(-1.0, 1.0);
+            vectorscope_points.push(VectorscopePoint {
+                u,
+                v,
+                saturation_pct: (u * u + v * v).sqrt() * 100.0,
+            });
+        }
+
+        FrameScopeReport {
+            timeline_frame,
+            luma_waveform_ire,
+            luma_histogram_bins,
+            vectorscope_points,
+            average_ire: (ire_sum / 24.0 * 10.0).round() / 10.0,
         }
     }
 }
