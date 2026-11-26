@@ -839,6 +839,30 @@ pub fn set_clip_transition(
 }
 
 #[tauri::command]
+pub fn create_nested_sequence(
+    mut project: ProjectDocument,
+    clip_ids: Vec<String>,
+    name: String,
+) -> Result<ProjectDocument, String> {
+    project
+        .create_nested_sequence(&clip_ids, name)
+        .map_err(|e| e.to_string())?;
+    Ok(project)
+}
+
+#[tauri::command]
+pub fn switch_active_sequence(
+    mut project: ProjectDocument,
+    sequence_id: String,
+) -> Result<ProjectDocument, String> {
+    if !project.sequences.iter().any(|s| s.id == sequence_id) {
+        return Err(format!("Sequence '{}' not found", sequence_id));
+    }
+    project.active_sequence_id = sequence_id;
+    Ok(project)
+}
+
+#[tauri::command]
 pub fn get_user_preferences(state: State<'_, AppState>) -> Result<UserPreferences, String> {
     state.db.get_user_preferences().map_err(|e| e.to_string())
 }

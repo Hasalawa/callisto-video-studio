@@ -10,6 +10,8 @@ import {
   Trash2,
   Diamond,
   Film,
+  Layers,
+  Gauge,
 } from 'lucide-react';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useWorkspaceStore } from '../../store/useWorkspaceStore';
@@ -37,6 +39,10 @@ const TRANSITION_TYPES = [
   { id: 'ZoomOut', label: 'Zoom Out' },
   { id: 'SlideLeft', label: 'Slide Left' },
   { id: 'SlideRight', label: 'Slide Right' },
+  { id: 'WipeLeft', label: 'Wipe Left' },
+  { id: 'WipeRight', label: 'Wipe Right' },
+  { id: 'SpinIn', label: '3D Spin In' },
+  { id: 'SpinOut', label: '3D Spin Out' },
   { id: 'BlurTransition', label: 'Blur Dissolve' },
 ];
 
@@ -65,13 +71,27 @@ export const InspectorPanel: React.FC = () => {
     (s) => s.removeKeyframeFromSelectedClip
   );
   const setTransitionOnSelectedClip = useProjectStore((s) => s.setTransitionOnSelectedClip);
+  const addMaskToSelectedClip = useProjectStore((s) => s.addMaskToSelectedClip);
+  const updateMaskOnSelectedClip = useProjectStore((s) => s.updateMaskOnSelectedClip);
+  const removeMaskFromSelectedClip = useProjectStore((s) => s.removeMaskFromSelectedClip);
+  const setChromaKeyOnSelectedClip = useProjectStore((s) => s.setChromaKeyOnSelectedClip);
+  const addSpeedRampPointOnSelectedClip = useProjectStore(
+    (s) => s.addSpeedRampPointOnSelectedClip
+  );
+  const removeSpeedRampPointFromSelectedClip = useProjectStore(
+    (s) => s.removeSpeedRampPointFromSelectedClip
+  );
+  const setMotionShapeOnSelectedClip = useProjectStore((s) => s.setMotionShapeOnSelectedClip);
 
   const inspectorTab = useWorkspaceStore((s) => s.inspectorTab);
   const setInspectorTab = useWorkspaceStore((s) => s.setInspectorTab);
   const playheadFrame = useWorkspaceStore((s) => s.playheadFrame);
 
+  const activeSequence =
+    project.sequences.find((s) => s.id === project.active_sequence_id) ??
+    project.sequences[0];
   const selectedClip: Clip | null =
-    project.sequences[0]?.tracks
+    activeSequence?.tracks
       .flatMap((t) => t.clips)
       .find((c) => c.id === selectedClipId) ?? null;
 
@@ -83,8 +103,9 @@ export const InspectorPanel: React.FC = () => {
     { id: 'transform', label: 'Transform', icon: <Move className="w-3.5 h-3.5" /> },
     { id: 'color', label: 'Color', icon: <Palette className="w-3.5 h-3.5" /> },
     { id: 'effects', label: 'FX / Trans', icon: <Sparkles className="w-3.5 h-3.5" /> },
+    { id: 'vfx', label: 'VFX / Mask', icon: <Layers className="w-3.5 h-3.5" /> },
     { id: 'audio', label: 'Audio', icon: <Volume2 className="w-3.5 h-3.5" /> },
-    { id: 'text', label: 'Text', icon: <Type className="w-3.5 h-3.5" /> },
+    { id: 'text', label: 'Text / GFX', icon: <Type className="w-3.5 h-3.5" /> },
   ];
 
   const handleAddKeyframe = (property: string, value: number) => {
@@ -100,7 +121,7 @@ export const InspectorPanel: React.FC = () => {
     <aside className="h-full bg-callisto-panel border-l border-callisto-border flex flex-col text-xs select-none">
       {/* Header Tabs */}
       <div className="p-2 bg-callisto-surface border-b border-callisto-border">
-        <div className="grid grid-cols-5 gap-1 bg-callisto-bg p-1 rounded border border-callisto-border">
+        <div className="grid grid-cols-6 gap-1 bg-callisto-bg p-1 rounded border border-callisto-border">
           {tabs.map((tab) => (
             <button
               key={tab.id}
@@ -633,6 +654,59 @@ export const InspectorPanel: React.FC = () => {
                   />
                 </label>
               ))}
+
+              {/* Phase 6: Color Wheels (Lift / Gamma / Gain) & RGB Luma Curve */}
+              <div className="pt-3 border-t border-callisto-border space-y-2.5">
+                <span className="font-semibold text-callisto-text uppercase tracking-wider text-[10px]">
+                  Color Wheels (Lift · Gamma · Gain)
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['lift', 'gamma', 'gain'] as const).map((wheel) => {
+                    const wheelVal = selectedClip.color[wheel] ?? {
+                      r: 0,
+                      g: 0,
+                      b: 0,
+                      luma: 0,
+                    };
+                    return (
+                      <div
+                        key={wheel}
+                        className="p-2 rounded bg-callisto-surface border border-callisto-border space-y-1"
+                      >
+                        <p className="text-[10px] font-semibold uppercase text-center text-violet-300">
+                          {wheel}
+                        </p>
+                        {(['r', 'g', 'b', 'luma'] as const).map((ch) => (
+                          <label key={ch} className="flex items-center justify-between text-[10px]">
+                            <span className="uppercase text-callisto-muted">{ch}</span>
+                            <input
+                              type="number"
+                              step={0.05}
+                              min={-1}
+                              max={1}
+                              aria-label={`${wheel} ${ch}`}
+                              value={wheelVal[ch]}
+                              onChange={(e) =>
+                                updateSelectedClip((c) => ({
+                                  ...c,
+                                  color: {
+                                    ...c.color,
+                                    [wheel]: {
+                                      ...(c.color[wheel] ?? { r: 0, g: 0, b: 0, luma: 0 }),
+                                      [ch]: parseFloat(e.target.value) || 0,
+                                    },
+                                  },
+                                }))
+                              }
+                              className="w-12 bg-callisto-bg border border-callisto-border rounded px-1 py-0.5 font-mono text-right text-white"
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
 
@@ -780,7 +854,256 @@ export const InspectorPanel: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 4: AUDIO PROPERTIES & 3-BAND EQ */}
+          {/* TAB 4: VFX, MASKS, CHROMA KEY & SPEED RAMPING */}
+          {inspectorTab === 'vfx' && (
+            <div className="space-y-4">
+              {/* 1. Masking Engine (Rectangle / Ellipse / Polygon) */}
+              <div className="space-y-2 p-2.5 rounded bg-callisto-surface border border-callisto-border">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-callisto-text uppercase tracking-wider text-[10px]">
+                    Layer Masks ({(selectedClip.masks ?? []).length})
+                  </span>
+                  <div className="flex items-center space-x-1">
+                    {(['Rectangle', 'Ellipse', 'Polygon'] as const).map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => addMaskToSelectedClip(kind)}
+                        className="px-1.5 py-0.5 rounded bg-callisto-elevated hover:bg-callisto-accent text-[10px] text-callisto-text hover:text-white"
+                      >
+                        + {kind}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {(selectedClip.masks ?? []).length === 0 ? (
+                  <p className="text-[11px] text-callisto-muted">
+                    Add a Rectangle, Ellipse, or Polygon mask to isolate or feather regions.
+                  </p>
+                ) : (
+                  (selectedClip.masks ?? []).map((mask) => (
+                    <div
+                      key={mask.id}
+                      className="p-2 rounded bg-callisto-bg border border-callisto-border space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <label className="flex items-center space-x-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={mask.enabled}
+                            onChange={(e) =>
+                              updateMaskOnSelectedClip(mask.id, (m) => ({
+                                ...m,
+                                enabled: e.target.checked,
+                              }))
+                            }
+                            className="accent-callisto-accent"
+                          />
+                          <span className="font-medium text-white">{mask.name}</span>
+                        </label>
+                        <div className="flex items-center space-x-2">
+                          <label className="flex items-center space-x-1 text-[10px] text-amber-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={mask.inverted}
+                              onChange={(e) =>
+                                updateMaskOnSelectedClip(mask.id, (m) => ({
+                                  ...m,
+                                  inverted: e.target.checked,
+                                }))
+                              }
+                              className="accent-amber-400"
+                            />
+                            <span>Invert</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => removeMaskFromSelectedClip(mask.id)}
+                            className="text-callisto-muted hover:text-rose-400"
+                            aria-label={`Remove ${mask.name}`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-[10px]">
+                        <label className="space-y-0.5">
+                          <span className="text-callisto-muted">Feather ({mask.feather_px}px)</span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={80}
+                            value={mask.feather_px}
+                            onChange={(e) =>
+                              updateMaskOnSelectedClip(mask.id, (m) => ({
+                                ...m,
+                                feather_px: parseFloat(e.target.value),
+                              }))
+                            }
+                            className="w-full accent-callisto-accent"
+                          />
+                        </label>
+                        <label className="space-y-0.5">
+                          <span className="text-callisto-muted">Size ({mask.width_pct}%)</span>
+                          <input
+                            type="range"
+                            min={10}
+                            max={100}
+                            value={mask.width_pct}
+                            onChange={(e) => {
+                              const v = parseFloat(e.target.value);
+                              updateMaskOnSelectedClip(mask.id, (m) => ({
+                                ...m,
+                                width_pct: v,
+                                height_pct: v,
+                              }));
+                            }}
+                            className="w-full accent-callisto-accent"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* 2. Chroma Key / Green Screen */}
+              <div className="space-y-2.5 p-2.5 rounded bg-callisto-surface border border-callisto-border">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-emerald-400 uppercase tracking-wider text-[10px]">
+                    Chroma Key / Green Screen Compositor
+                  </span>
+                  <input
+                    type="checkbox"
+                    aria-label="Enable Chroma Key"
+                    checked={Boolean(selectedClip.chroma_key?.enabled)}
+                    onChange={(e) =>
+                      setChromaKeyOnSelectedClip(
+                        e.target.checked
+                          ? {
+                              enabled: true,
+                              key_color_hex: selectedClip.chroma_key?.key_color_hex ?? '#00FF00',
+                              similarity: selectedClip.chroma_key?.similarity ?? 40,
+                              smoothness: selectedClip.chroma_key?.smoothness ?? 15,
+                              spill_suppression: selectedClip.chroma_key?.spill_suppression ?? 45,
+                              edge_feather_px: selectedClip.chroma_key?.edge_feather_px ?? 2,
+                            }
+                          : null
+                      )
+                    }
+                    className="accent-emerald-400"
+                  />
+                </div>
+
+                {selectedClip.chroma_key?.enabled && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-callisto-muted">Key Screen Color</span>
+                      <input
+                        type="color"
+                        aria-label="Chroma Key Color"
+                        value={selectedClip.chroma_key.key_color_hex}
+                        onChange={(e) =>
+                          setChromaKeyOnSelectedClip({
+                            ...selectedClip.chroma_key!,
+                            key_color_hex: e.target.value,
+                          })
+                        }
+                        className="w-12 h-6 bg-callisto-bg border border-callisto-border rounded cursor-pointer"
+                      />
+                    </div>
+
+                    {(
+                      [
+                        ['similarity', 'Color Similarity (%)', 1, 100],
+                        ['smoothness', 'Edge Smoothness (%)', 0, 100],
+                        ['spill_suppression', 'Green Spill Suppression (%)', 0, 100],
+                      ] as const
+                    ).map(([field, label, min, max]) => (
+                      <label key={field} className="block space-y-0.5 text-[11px]">
+                        <div className="flex justify-between">
+                          <span className="text-callisto-muted">{label}</span>
+                          <span className="font-mono">{selectedClip.chroma_key![field]}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={min}
+                          max={max}
+                          value={selectedClip.chroma_key![field]}
+                          onChange={(e) =>
+                            setChromaKeyOnSelectedClip({
+                              ...selectedClip.chroma_key!,
+                              [field]: parseFloat(e.target.value),
+                            })
+                          }
+                          className="w-full accent-emerald-400"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Variable Speed Ramping Curve */}
+              <div className="space-y-2.5 p-2.5 rounded bg-callisto-surface border border-callisto-border">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-cyan-400 uppercase tracking-wider text-[10px] flex items-center gap-1">
+                    <Gauge className="w-3.5 h-3.5" />
+                    Variable Speed Ramping ({(selectedClip.speed_ramp ?? []).length} pts)
+                  </span>
+                  <div className="flex items-center space-x-1">
+                    {[0.5, 2.0, 4.0].map((mult) => (
+                      <button
+                        key={mult}
+                        type="button"
+                        onClick={() =>
+                          addSpeedRampPointOnSelectedClip(
+                            Math.max(0, playheadFrame - selectedClip.start_frame),
+                            mult
+                          )
+                        }
+                        className="px-1.5 py-0.5 rounded bg-callisto-elevated hover:bg-cyan-500 text-[10px] font-mono text-cyan-300 hover:text-black"
+                      >
+                        +{mult}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {evaluatedNow?.effective_speed !== undefined && (
+                  <p className="text-[11px] font-mono text-callisto-muted">
+                    Instantaneous Speed @ Playhead:{' '}
+                    <span className="text-cyan-300 font-bold">
+                      {evaluatedNow.effective_speed.toFixed(2)}x
+                    </span>
+                  </p>
+                )}
+
+                {(selectedClip.speed_ramp ?? []).map((pt) => (
+                  <div
+                    key={pt.id}
+                    className="px-2 py-1 rounded bg-callisto-bg border border-callisto-border flex items-center justify-between font-mono text-[10px]"
+                  >
+                    <span>Frame @{pt.frame_offset}f</span>
+                    <div className="flex items-center space-x-2">
+                      <span className="text-cyan-300">{pt.speed_multiplier.toFixed(2)}x</span>
+                      <button
+                        type="button"
+                        onClick={() => removeSpeedRampPointFromSelectedClip(pt.id)}
+                        className="text-callisto-muted hover:text-rose-400"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: AUDIO PROPERTIES & 3-BAND EQ */}
           {inspectorTab === 'audio' && (
             <div className="space-y-3">
               <span className="font-semibold text-callisto-text uppercase tracking-wider text-[10px]">
@@ -1103,6 +1426,75 @@ export const InspectorPanel: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              {/* Phase 6: Motion Graphics Vector Shape Overlay */}
+              <div className="pt-3 border-t border-callisto-border space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-violet-300 uppercase tracking-wider text-[10px]">
+                    Motion Graphic Shape Overlay
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMotionShapeOnSelectedClip(
+                        selectedClip.motion_shape
+                          ? null
+                          : {
+                              id: `shp-${Date.now()}`,
+                              shape_kind: 'CalloutFrame',
+                              fill_color_hex: '#3b82f6',
+                              stroke_color_hex: '#ffffff',
+                              stroke_width: 3,
+                              width_pct: 40,
+                              height_pct: 25,
+                              corner_radius: 12,
+                            }
+                      )
+                    }
+                    className="px-2 py-0.5 rounded bg-callisto-elevated hover:bg-violet-500 text-[10px] text-violet-300 hover:text-white"
+                  >
+                    {selectedClip.motion_shape ? 'Remove Shape' : '+ Add Shape Graphic'}
+                  </button>
+                </div>
+
+                {selectedClip.motion_shape && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <span className="text-callisto-muted">Graphic Type</span>
+                      <select
+                        aria-label="Motion Graphic Type"
+                        value={selectedClip.motion_shape.shape_kind}
+                        onChange={(e) =>
+                          setMotionShapeOnSelectedClip({
+                            ...selectedClip.motion_shape!,
+                            shape_kind: e.target.value,
+                          })
+                        }
+                        className="w-full bg-callisto-bg border border-callisto-border rounded px-2 py-1 text-white"
+                      >
+                        <option value="CalloutFrame">Rounded Callout Frame</option>
+                        <option value="CinemaLetterbox">2.39:1 Cinema Matte Bars</option>
+                        <option value="LowerThirdBanner">Animated Vector Banner</option>
+                        <option value="HighlightRing">Target Highlight Ring</option>
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-callisto-muted">Accent Color</span>
+                      <input
+                        type="color"
+                        value={selectedClip.motion_shape.fill_color_hex}
+                        onChange={(e) =>
+                          setMotionShapeOnSelectedClip({
+                            ...selectedClip.motion_shape!,
+                            fill_color_hex: e.target.value,
+                          })
+                        }
+                        className="w-full h-7 bg-callisto-bg border border-callisto-border rounded cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>

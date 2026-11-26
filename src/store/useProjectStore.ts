@@ -7,11 +7,16 @@ import {
 import {
   BackupInfo,
   CacheStats,
+  ChromaKeyConfig,
   Clip,
   CreateProjectRequest,
   EffectInstance,
+  MaskShape,
+  MaskShapeKind,
+  MotionGraphicShape,
   ProjectDocument,
   RecentProjectRecord,
+  SpeedRampPoint,
   SystemCapabilities,
   TrackKind,
   UserPreferences,
@@ -119,6 +124,15 @@ interface ProjectState {
     transitionType: string | null,
     durationFrames: number
   ) => void;
+  addMaskToSelectedClip: (kind: MaskShapeKind) => void;
+  updateMaskOnSelectedClip: (maskId: string, updater: (m: MaskShape) => MaskShape) => void;
+  removeMaskFromSelectedClip: (maskId: string) => void;
+  setChromaKeyOnSelectedClip: (config: ChromaKeyConfig | null) => void;
+  addSpeedRampPointOnSelectedClip: (frameOffset: number, speedMultiplier: number) => void;
+  removeSpeedRampPointFromSelectedClip: (pointId: string) => void;
+  setMotionShapeOnSelectedClip: (shape: MotionGraphicShape | null) => void;
+  nestSelectedClips: (nestedName?: string) => Promise<void>;
+  setActiveSequenceId: (sequenceId: string) => Promise<void>;
   undo: () => void;
   redo: () => void;
   updatePreferences: (prefs: UserPreferences) => Promise<void>;
@@ -962,6 +976,135 @@ export const useProjectStore = create<ProjectState>((set, get) => {
           ? { ...clip, transition_in: spec }
           : { ...clip, transition_out: spec };
       });
+    },
+
+    addMaskToSelectedClip: (kind) => {
+      get().updateSelectedClip((clip) => {
+        const masks = clip.masks ?? [];
+        const newMask: MaskShape = {
+          id: `msk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: `${kind} Mask ${masks.length + 1}`,
+          kind,
+          enabled: true,
+          inverted: false,
+          center_x: 0.5,
+          center_y: 0.5,
+          width_pct: 65,
+          height_pct: 65,
+          feather_px: 15,
+          opacity_pct: 100,
+          expansion_px: 0,
+        };
+        return { ...clip, masks: [...masks, newMask] };
+      });
+    },
+
+    updateMaskOnSelectedClip: (maskId, updater) => {
+      get().updateSelectedClip((clip) => ({
+        ...clip,
+        masks: (clip.masks ?? []).map((m) => (m.id === maskId ? updater(m) : m)),
+      }));
+    },
+
+    removeMaskFromSelectedClip: (maskId) => {
+      get().updateSelectedClip((clip) => ({
+        ...clip,
+        masks: (clip.masks ?? []).filter((m) => m.id !== maskId),
+      }));
+    },
+
+    setChromaKeyOnSelectedClip: (config) => {
+      get().updateSelectedClip((clip) => ({
+        ...clip,
+        chroma_key: config,
+      }));
+    },
+
+    addSpeedRampPointOnSelectedClip: (frameOffset, speedMultiplier) => {
+      get().updateSelectedClip((clip) => {
+        const clampedOffset = Math.min(clip.duration_frames, Math.max(0, Math.round(frameOffset)));
+        const clampedSpeed = Math.min(8.0, Math.max(0.1, speedMultiplier));
+        const existing = (clip.speed_ramp ?? []).filter(
+          (p) => p.frame_offset !== clampedOffset
+        );
+        const nextPoint: SpeedRampPoint = {
+          id: `sr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          frame_offset: clampedOffset,
+          speed_multiplier: clampedSpeed,
+        };
+        const nextRamp = [...existing, nextPoint].sort(
+          (a, b) => a.frame_offset - b.frame_offset
+        );
+        return { ...clip, speed_ramp: nextRamp };
+      });
+    },
+
+    removeSpeedRampPointFromSelectedClip: (pointId) => {
+      get().updateSelectedClip((clip) => ({
+        ...clip,
+        speed_ramp: (clip.speed_ramp ?? []).filter((p) => p.id !== pointId),
+      }));
+    },
+
+    setMotionShapeOnSelectedClip: (shape) => {
+      get().updateSelectedClip((clip) => ({
+        ...clip,
+        motion_shape: shape,
+      }));
+    },
+
+    nestSelectedClips: async (nestedName = 'Nested Composite Sequence') => {
+      const { selectedClipId, secondarySelectedClipId, project } = get();
+      const ids = [selectedClipId, secondarySelectedClipId].filter(Boolean) as string[];
+      if (ids.length === 0) {
+        useNotificationStore
+          .getState()
+          .pushNotification('warning', 'No Clip Selected', 'Select 1 or more clips to nest');
+        return;
+      }
+      try {
+        pushUndoState(project);
+        const updated = await CallistoIPC.createNestedSequence(project, ids, nestedName);
+        const activeSeq =
+          updated.sequences.find((s) => s.id === updated.active_sequence_id) ??
+          updated.sequences[0];
+        const nestedClip = activeSeq.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.nested_sequence_id);
+        set({
+          project: updated,
+          selectedClipId: nestedClip?.id ?? null,
+          secondarySelectedClipId: null,
+        });
+        useNotificationStore
+          .getState()
+          .pushNotification(
+            'success',
+            'Nested Sequence Created',
+            `Created '${nestedName}' (${updated.sequences.length} sequences total)`
+          );
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Nesting Error', String(err));
+      }
+    },
+
+    setActiveSequenceId: async (sequenceId) => {
+      try {
+        const updated = await CallistoIPC.switchActiveSequence(get().project, sequenceId);
+        const activeSeq =
+          updated.sequences.find((s) => s.id === updated.active_sequence_id) ??
+          updated.sequences[0];
+        set({
+          project: updated,
+          selectedClipId: activeSeq.tracks.flatMap((t) => t.clips)[0]?.id ?? null,
+        });
+      } catch (err) {
+        useNotificationStore
+          .getState()
+          .pushNotification('error', 'Switch Sequence Error', String(err));
+      }
     },
 
     undo: () => {

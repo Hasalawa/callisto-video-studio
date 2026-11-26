@@ -420,4 +420,82 @@ describe('Callisto Video Studio — Phase 1-3 Verification Suite', () => {
       expect(screen.getByText('Cancelled')).toBeInTheDocument();
     });
   });
+
+  it('executes Phase 6 advanced editing: layer masks, chroma key, variable speed ramping, color wheels, motion graphic shapes, lumetri scopes, and nested sequences', async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(useProjectStore.getState().systemCapabilities).not.toBeNull();
+    });
+
+    const primaryClipId =
+      useProjectStore.getState().project.sequences[0].tracks[2].clips[0].id;
+    useProjectStore.getState().selectClip(primaryClipId);
+
+    // 1. Add Ellipse Mask and update feathering
+    useProjectStore.getState().addMaskToSelectedClip('Ellipse');
+    const maskId =
+      useProjectStore.getState().project.sequences[0].tracks[2].clips[0].masks![0].id;
+    useProjectStore
+      .getState()
+      .updateMaskOnSelectedClip(maskId, (m) => ({ ...m, feather_px: 28, inverted: true }));
+
+    // 2. Enable Chroma Key (Green Screen) with spill suppression
+    useProjectStore.getState().setChromaKeyOnSelectedClip({
+      enabled: true,
+      key_color_hex: '#00FF00',
+      similarity: 44,
+      smoothness: 16,
+      spill_suppression: 52,
+      edge_feather_px: 2.5,
+    });
+
+    // 3. Variable Speed Ramp curve (1.0x @ 0f -> 3.0x @ 50f -> 0.5x @ 100f)
+    useProjectStore.getState().addSpeedRampPointOnSelectedClip(0, 1.0);
+    useProjectStore.getState().addSpeedRampPointOnSelectedClip(50, 3.0);
+    useProjectStore.getState().addSpeedRampPointOnSelectedClip(100, 0.5);
+
+    // 4. Motion Graphic Shape overlay & Color Wheels (Lift / Gamma / Gain)
+    useProjectStore.getState().setMotionShapeOnSelectedClip({
+      id: 'shp-callout-1',
+      shape_kind: 'CalloutFrame',
+      fill_color_hex: '#3b82f6',
+      stroke_color_hex: '#ffffff',
+      stroke_width: 3,
+      width_pct: 45,
+      height_pct: 30,
+      corner_radius: 10,
+    });
+    useProjectStore.getState().updateSelectedClip((c) => ({
+      ...c,
+      color: {
+        ...c.color,
+        lift: { r: 0, g: 0, b: 0.1, luma: -0.02 },
+        gain: { r: 0.15, g: 0.05, b: 0, luma: 0.04 },
+      },
+    }));
+
+    const clipAfterVfx =
+      useProjectStore.getState().project.sequences[0].tracks[2].clips[0];
+    const eval25 = evaluateClipAtTimelineFrame(clipAfterVfx, 25)!;
+    expect(eval25.effective_speed).toBeCloseTo(2.0, 2);
+    expect(eval25.source_frame).toBeGreaterThan(30);
+    expect(eval25.active_masks?.length).toBe(1);
+    expect(eval25.active_masks?.[0].feather_px).toBe(28);
+    expect(eval25.chroma_key?.key_color_hex).toBe('#00FF00');
+    expect(eval25.color.gain?.r).toBeCloseTo(0.15, 2);
+
+    // 5. Toggle Lumetri Luma/RGB Parade Scopes overlay in Program Monitor
+    const scopesBtn = screen.getByText('Scopes');
+    fireEvent.click(scopesBtn);
+    expect(screen.getByTestId('lumetri-scopes-overlay')).toBeInTheDocument();
+
+    // 6. Nest selected clip into a Nested Sub-Sequence and switch between sequence tabs
+    await useProjectStore.getState().nestSelectedClips('VFX Pre-Comp');
+    expect(useProjectStore.getState().project.sequences.length).toBe(2);
+    const subSeqId = useProjectStore.getState().project.sequences[1].id;
+
+    await useProjectStore.getState().setActiveSequenceId(subSeqId);
+    expect(useProjectStore.getState().project.active_sequence_id).toBe(subSeqId);
+  });
 });

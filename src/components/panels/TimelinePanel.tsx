@@ -57,6 +57,7 @@ export const TimelinePanel: React.FC = () => {
   const moveClipToFrame = useProjectStore((s) => s.moveClipToFrame);
   const trimClipBounds = useProjectStore((s) => s.trimClipBounds);
   const slipClipSource = useProjectStore((s) => s.slipClipSource);
+  const setActiveSequenceId = useProjectStore((s) => s.setActiveSequenceId);
 
   const activeTool = useWorkspaceStore((s) => s.activeTool);
   const playheadFrame = useWorkspaceStore((s) => s.playheadFrame);
@@ -64,7 +65,9 @@ export const TimelinePanel: React.FC = () => {
   const timelineZoom = useWorkspaceStore((s) => s.timelineZoom);
   const snapEnabled = useWorkspaceStore((s) => s.snapEnabled);
 
-  const sequence = project.sequences[0];
+  const sequence =
+    project.sequences.find((s) => s.id === project.active_sequence_id) ??
+    project.sequences[0];
   const frameRate = project.settings.frame_rate;
   const fpsBase = Math.max(1, Math.round(frameRate.num / frameRate.den));
   const totalFrames = Math.max(
@@ -225,12 +228,29 @@ export const TimelinePanel: React.FC = () => {
 
   return (
     <section className="h-full bg-callisto-panel border-t border-callisto-border flex flex-col text-xs select-none">
-      {/* Timeline Header Bar */}
+      {/* Timeline Header Bar + Nested Sequence Tabs */}
       <div className="h-8 bg-callisto-surface border-b border-callisto-border px-3 flex items-center justify-between">
-        <div className="flex items-center space-x-3">
-          <span className="font-semibold text-callisto-text">
-            Sequence: {sequence?.name ?? 'Main Sequence'}
-          </span>
+        <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-1">
+            {project.sequences.map((seq) => {
+              const isActiveSeq = seq.id === sequence?.id;
+              return (
+                <button
+                  key={seq.id}
+                  type="button"
+                  onClick={() => setActiveSequenceId(seq.id)}
+                  data-testid={`sequence-tab-${seq.id}`}
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
+                    isActiveSeq
+                      ? 'bg-callisto-accent text-white'
+                      : 'bg-callisto-bg text-callisto-muted hover:text-white border border-callisto-border'
+                  }`}
+                >
+                  {seq.name}
+                </button>
+              );
+            })}
+          </div>
           <span className="text-[11px] font-mono text-callisto-accent">
             Playhead: {framesToTimecode(playheadFrame, frameRate)} ({playheadFrame}f)
           </span>
@@ -485,6 +505,11 @@ export const TimelinePanel: React.FC = () => {
                           selectClip(clip.id, track.id, e.shiftKey);
                           if (activeTool === 'split') {
                             splitClipAtFrame(clip.id, playheadFrame);
+                          }
+                        }}
+                        onDoubleClick={() => {
+                          if (clip.nested_sequence_id) {
+                            setActiveSequenceId(clip.nested_sequence_id);
                           }
                         }}
                         data-testid={`timeline-clip-${clip.id}`}

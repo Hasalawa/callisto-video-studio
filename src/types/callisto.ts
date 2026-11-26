@@ -3,7 +3,8 @@ export type ProxyStatus = 'None' | 'Generating' | 'Ready' | 'Failed';
 export type TrackKind = 'Video' | 'Audio' | 'Text';
 export type ActiveTool = 'select' | 'split' | 'trim' | 'crop' | 'text' | 'shape' | 'hand';
 export type PlaybackQuality = 'Full' | 'Half' | 'Quarter';
-export type InspectorTab = 'transform' | 'effects' | 'color' | 'audio' | 'text';
+export type InspectorTab = 'transform' | 'effects' | 'color' | 'audio' | 'text' | 'vfx';
+export type MaskShapeKind = 'Rectangle' | 'Ellipse' | 'Polygon';
 
 export interface FrameRate {
   num: number;
@@ -79,6 +80,18 @@ export interface CropRect {
   right: number;
 }
 
+export interface ColorWheelOffset {
+  r: number;
+  g: number;
+  b: number;
+  luma: number;
+}
+
+export interface RgbCurvePoint {
+  input: number;
+  output: number;
+}
+
 export interface ColorGrading {
   exposure: number;
   contrast: number;
@@ -92,6 +105,51 @@ export interface ColorGrading {
   hue: number;
   vignette: number;
   lut_path: string | null;
+  lift?: ColorWheelOffset;
+  gamma?: ColorWheelOffset;
+  gain?: ColorWheelOffset;
+  rgb_curve_luma?: RgbCurvePoint[];
+}
+
+export interface MaskShape {
+  id: string;
+  name: string;
+  kind: MaskShapeKind;
+  enabled: boolean;
+  inverted: boolean;
+  center_x: number;
+  center_y: number;
+  width_pct: number;
+  height_pct: number;
+  feather_px: number;
+  opacity_pct: number;
+  expansion_px: number;
+}
+
+export interface ChromaKeyConfig {
+  enabled: boolean;
+  key_color_hex: string;
+  similarity: number;
+  smoothness: number;
+  spill_suppression: number;
+  edge_feather_px: number;
+}
+
+export interface SpeedRampPoint {
+  id: string;
+  frame_offset: number;
+  speed_multiplier: number;
+}
+
+export interface MotionGraphicShape {
+  id: string;
+  shape_kind: string;
+  fill_color_hex: string;
+  stroke_color_hex: string;
+  stroke_width: number;
+  width_pct: number;
+  height_pct: number;
+  corner_radius: number;
 }
 
 export interface AudioProperties {
@@ -163,23 +221,29 @@ export interface EvaluatedClipState {
   clip_id: string;
   local_frame: number;
   source_frame: number;
+  effective_speed?: number;
   transform: Transform2D;
   crop: CropRect;
   color: ColorGrading;
   audio_linear_gain: number;
   audio_pan: number;
   transition_progress: [string, number] | null;
+  active_masks?: MaskShape[];
+  chroma_key?: ChromaKeyConfig | null;
+  nested_sequence_id?: string | null;
 }
 
 export interface Clip {
   id: string;
   asset_id: string | null;
+  nested_sequence_id?: string | null;
   name: string;
   start_frame: number;
   duration_frames: number;
   source_in_frame: number;
   source_out_frame: number;
   speed: number;
+  speed_ramp?: SpeedRampPoint[];
   reverse: boolean;
   freeze_frame?: number | null;
   transform: Transform2D;
@@ -187,6 +251,9 @@ export interface Clip {
   color: ColorGrading;
   audio: AudioProperties;
   text_style: TextOverlayStyle | null;
+  masks?: MaskShape[];
+  chroma_key?: ChromaKeyConfig | null;
+  motion_shape?: MotionGraphicShape | null;
   effects: EffectInstance[];
   keyframes: KeyframePoint[];
   transition_in: TransitionSpec | null;
@@ -508,7 +575,50 @@ export function evaluateClipPropertyAtFrame(
 }
 
 /**
- * Evaluates a clip's non-destructive Transform, Color, Transition envelope, and Audio gain
+ * Evaluates variable speed ramp multiplier at `localFrame` along `clip.speed_ramp`.
+ */
+export function evaluateClipSpeedAtFrame(clip: Clip, localFrame: number): number {
+  const ramp = clip.speed_ramp ?? [];
+  if (ramp.length === 0) return Math.max(0.05, clip.speed);
+  const pts = [...ramp].sort((a, b) => a.frame_offset - b.frame_offset);
+  if (localFrame <= pts[0].frame_offset) return Math.max(0.05, pts[0].speed_multiplier);
+  const last = pts[pts.length - 1];
+  if (localFrame >= last.frame_offset) return Math.max(0.05, last.speed_multiplier);
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    if (localFrame >= p0.frame_offset && localFrame <= p1.frame_offset) {
+      const span = Math.max(1, p1.frame_offset - p0.frame_offset);
+      const t = Math.min(1, Math.max(0, (localFrame - p0.frame_offset) / span));
+      return Math.max(
+        0.05,
+        p0.speed_multiplier + (p1.speed_multiplier - p0.speed_multiplier) * t
+      );
+    }
+  }
+  return Math.max(0.05, clip.speed);
+}
+
+/**
+ * Integrates variable speed ramp curve over `0..localFrame` using trapezoidal integration.
+ */
+export function integrateClipSpeedRampFrames(clip: Clip, localFrame: number): number {
+  if (localFrame <= 0) return 0;
+  if (!clip.speed_ramp || clip.speed_ramp.length === 0) {
+    return Math.round(localFrame * clip.speed);
+  }
+  let accum = 0;
+  for (let f = 0; f < localFrame; f++) {
+    const s0 = evaluateClipSpeedAtFrame(clip, f);
+    const s1 = evaluateClipSpeedAtFrame(clip, f + 1);
+    accum += 0.5 * (s0 + s1);
+  }
+  return Math.round(accum);
+}
+
+/**
+ * Evaluates a clip's non-destructive Transform, Color, Transition envelope, Speed Ramp, Masks, Chroma Key, and Audio gain
  * at timeline frame `timelineFrame`.
  */
 export function evaluateClipAtTimelineFrame(
@@ -523,14 +633,14 @@ export function evaluateClipAtTimelineFrame(
   }
 
   const localFrame = timelineFrame - clip.start_frame;
-  let sourceFrame = clip.source_in_frame + Math.round(localFrame * clip.speed);
+  const effectiveSpeed = evaluateClipSpeedAtFrame(clip, localFrame);
+  const integratedOffset = integrateClipSpeedRampFrames(clip, localFrame);
+
+  let sourceFrame = clip.source_in_frame + integratedOffset;
   if (clip.freeze_frame !== undefined && clip.freeze_frame !== null) {
     sourceFrame = clip.freeze_frame;
   } else if (clip.reverse) {
-    sourceFrame = Math.max(
-      clip.source_in_frame,
-      clip.source_out_frame - Math.round(localFrame * clip.speed)
-    );
+    sourceFrame = Math.max(clip.source_in_frame, clip.source_out_frame - integratedOffset);
   }
 
   const transform: Transform2D = {
@@ -593,6 +703,14 @@ export function evaluateClipAtTimelineFrame(
         transform.scale_y *= z;
       } else if (clip.transition_in.transition_type === 'SlideLeft') {
         transform.position_x += (1 - p) * -400;
+      } else if (clip.transition_in.transition_type === 'SpinIn') {
+        transform.opacity *= p;
+        transform.rotation_deg += (1 - p) * -90;
+      } else if (
+        clip.transition_in.transition_type === 'WipeLeft' ||
+        clip.transition_in.transition_type === 'WipeRight'
+      ) {
+        transform.opacity *= p;
       }
     }
   }
@@ -616,6 +734,14 @@ export function evaluateClipAtTimelineFrame(
         transform.scale_y *= z;
       } else if (clip.transition_out.transition_type === 'SlideRight') {
         transform.position_x += (1 - p) * 400;
+      } else if (clip.transition_out.transition_type === 'SpinOut') {
+        transform.opacity *= p;
+        transform.rotation_deg += (1 - p) * 90;
+      } else if (
+        clip.transition_out.transition_type === 'WipeLeft' ||
+        clip.transition_out.transition_type === 'WipeRight'
+      ) {
+        transform.opacity *= p;
       }
     }
   }
@@ -648,6 +774,10 @@ export function evaluateClipAtTimelineFrame(
     hue: evaluateClipPropertyAtFrame(clip, 'color.hue', localFrame, clip.color.hue),
     vignette: evaluateClipPropertyAtFrame(clip, 'color.vignette', localFrame, clip.color.vignette),
     lut_path: clip.color.lut_path,
+    lift: clip.color.lift,
+    gamma: clip.color.gamma,
+    gain: clip.color.gain,
+    rgb_curve_luma: clip.color.rgb_curve_luma,
   };
 
   let audioLinearGain = 0;
@@ -674,11 +804,15 @@ export function evaluateClipAtTimelineFrame(
     clip_id: clip.id,
     local_frame: localFrame,
     source_frame: sourceFrame,
+    effective_speed: effectiveSpeed,
     transform,
     crop: clip.crop,
     color,
     audio_linear_gain: audioLinearGain,
     audio_pan: audioPan,
     transition_progress: transitionProgress,
+    active_masks: (clip.masks ?? []).filter((m) => m.enabled),
+    chroma_key: clip.chroma_key?.enabled ? clip.chroma_key : null,
+    nested_sequence_id: clip.nested_sequence_id ?? null,
   };
 }

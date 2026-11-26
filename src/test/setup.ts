@@ -11,6 +11,7 @@ HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
   lineTo: vi.fn(),
   stroke: vi.fn(),
   arc: vi.fn(),
+  ellipse: vi.fn(),
   fill: vi.fn(),
   rect: vi.fn(),
   clip: vi.fn(),

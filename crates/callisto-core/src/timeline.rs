@@ -47,6 +47,31 @@ pub struct CropRect {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ColorWheelOffset {
+    pub r: f64,
+    pub g: f64,
+    pub b: f64,
+    pub luma: f64,
+}
+
+impl Default for ColorWheelOffset {
+    fn default() -> Self {
+        Self {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            luma: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RgbCurvePoint {
+    pub input: f64,
+    pub output: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ColorGrading {
     pub exposure: f64,
     pub contrast: f64,
@@ -60,6 +85,14 @@ pub struct ColorGrading {
     pub hue: f64,
     pub vignette: f64,
     pub lut_path: Option<String>,
+    #[serde(default)]
+    pub lift: ColorWheelOffset,
+    #[serde(default)]
+    pub gamma: ColorWheelOffset,
+    #[serde(default)]
+    pub gain: ColorWheelOffset,
+    #[serde(default)]
+    pub rgb_curve_luma: Vec<RgbCurvePoint>,
 }
 
 impl Default for ColorGrading {
@@ -77,8 +110,115 @@ impl Default for ColorGrading {
             hue: 0.0,
             vignette: 0.0,
             lut_path: None,
+            lift: ColorWheelOffset::default(),
+            gamma: ColorWheelOffset::default(),
+            gain: ColorWheelOffset::default(),
+            rgb_curve_luma: vec![
+                RgbCurvePoint {
+                    input: 0.0,
+                    output: 0.0,
+                },
+                RgbCurvePoint {
+                    input: 0.5,
+                    output: 0.5,
+                },
+                RgbCurvePoint {
+                    input: 1.0,
+                    output: 1.0,
+                },
+            ],
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MaskShapeKind {
+    Rectangle,
+    Ellipse,
+    Polygon,
+}
+
+impl Default for MaskShapeKind {
+    fn default() -> Self {
+        Self::Rectangle
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MaskShape {
+    pub id: String,
+    pub name: String,
+    pub kind: MaskShapeKind,
+    pub enabled: bool,
+    pub inverted: bool,
+    pub center_x: f64,
+    pub center_y: f64,
+    pub width_pct: f64,
+    pub height_pct: f64,
+    pub feather_px: f64,
+    pub opacity_pct: f64,
+    pub expansion_px: f64,
+}
+
+impl Default for MaskShape {
+    fn default() -> Self {
+        Self {
+            id: format!("msk-{}", Uuid::new_v4()),
+            name: "Mask 1".to_string(),
+            kind: MaskShapeKind::Rectangle,
+            enabled: true,
+            inverted: false,
+            center_x: 0.5,
+            center_y: 0.5,
+            width_pct: 65.0,
+            height_pct: 65.0,
+            feather_px: 12.0,
+            opacity_pct: 100.0,
+            expansion_px: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChromaKeyConfig {
+    pub enabled: bool,
+    pub key_color_hex: String,
+    pub similarity: f64,
+    pub smoothness: f64,
+    pub spill_suppression: f64,
+    pub edge_feather_px: f64,
+}
+
+impl Default for ChromaKeyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            key_color_hex: "#00FF00".to_string(),
+            similarity: 35.0,
+            smoothness: 15.0,
+            spill_suppression: 40.0,
+            edge_feather_px: 2.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeedRampPoint {
+    pub id: String,
+    pub frame_offset: i64,
+    pub speed_multiplier: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MotionGraphicShape {
+    pub id: String,
+    pub shape_kind: String,
+    pub fill_color_hex: String,
+    pub stroke_color_hex: String,
+    pub stroke_width: f64,
+    pub width_pct: f64,
+    pub height_pct: f64,
+    pub corner_radius: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -219,24 +359,32 @@ pub struct EvaluatedClipState {
     pub clip_id: String,
     pub local_frame: i64,
     pub source_frame: i64,
+    pub effective_speed: f64,
     pub transform: Transform2D,
     pub crop: CropRect,
     pub color: ColorGrading,
     pub audio_linear_gain: f64,
     pub audio_pan: f64,
     pub transition_progress: Option<(String, f64)>,
+    pub active_masks: Vec<MaskShape>,
+    pub chroma_key: Option<ChromaKeyConfig>,
+    pub nested_sequence_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Clip {
     pub id: String,
     pub asset_id: Option<String>,
+    #[serde(default)]
+    pub nested_sequence_id: Option<String>,
     pub name: String,
     pub start_frame: i64,
     pub duration_frames: i64,
     pub source_in_frame: i64,
     pub source_out_frame: i64,
     pub speed: f64,
+    #[serde(default)]
+    pub speed_ramp: Vec<SpeedRampPoint>,
     pub reverse: bool,
     #[serde(default)]
     pub freeze_frame: Option<i64>,
@@ -245,6 +393,12 @@ pub struct Clip {
     pub color: ColorGrading,
     pub audio: AudioProperties,
     pub text_style: Option<TextOverlayStyle>,
+    #[serde(default)]
+    pub masks: Vec<MaskShape>,
+    #[serde(default)]
+    pub chroma_key: Option<ChromaKeyConfig>,
+    #[serde(default)]
+    pub motion_shape: Option<MotionGraphicShape>,
     pub effects: Vec<EffectInstance>,
     pub keyframes: Vec<KeyframePoint>,
     pub transition_in: Option<TransitionSpec>,
@@ -274,12 +428,14 @@ impl Clip {
         Ok(Self {
             id: Uuid::new_v4().to_string(),
             asset_id,
+            nested_sequence_id: None,
             name: name.into(),
             start_frame,
             duration_frames,
             source_in_frame: 0,
             source_out_frame: duration_frames,
             speed: 1.0,
+            speed_ramp: Vec::new(),
             reverse: false,
             freeze_frame: None,
             transform: Transform2D::default(),
@@ -287,6 +443,9 @@ impl Clip {
             color: ColorGrading::default(),
             audio: AudioProperties::default(),
             text_style,
+            masks: Vec::new(),
+            chroma_key: None,
+            motion_shape: None,
             effects: Vec::new(),
             keyframes: Vec::new(),
             transition_in: None,
@@ -294,6 +453,55 @@ impl Clip {
             group_id: None,
             color_tag: "#3b82f6".to_string(),
         })
+    }
+
+    /// Evaluates the instantaneous speed multiplier at `local_frame` along a variable `speed_ramp` curve,
+    /// falling back to `self.speed` when no ramp points exist.
+    pub fn evaluate_speed_at_local_frame(&self, local_frame: i64) -> f64 {
+        if self.speed_ramp.is_empty() {
+            return self.speed.max(0.05);
+        }
+        let mut pts = self.speed_ramp.clone();
+        pts.sort_by_key(|p| p.frame_offset);
+
+        if local_frame <= pts[0].frame_offset {
+            return pts[0].speed_multiplier.max(0.05);
+        }
+        let last = &pts[pts.len() - 1];
+        if local_frame >= last.frame_offset {
+            return last.speed_multiplier.max(0.05);
+        }
+
+        for pair in pts.windows(2) {
+            let p0 = &pair[0];
+            let p1 = &pair[1];
+            if local_frame >= p0.frame_offset && local_frame <= p1.frame_offset {
+                let span = (p1.frame_offset - p0.frame_offset).max(1) as f64;
+                let t = ((local_frame - p0.frame_offset) as f64 / span).clamp(0.0, 1.0);
+                let interp =
+                    p0.speed_multiplier + (p1.speed_multiplier - p0.speed_multiplier) * t;
+                return interp.max(0.05);
+            }
+        }
+        self.speed.max(0.05)
+    }
+
+    /// Integrates the area under the variable `speed_ramp` curve from `0..local_frame`
+    /// using trapezoidal integration to compute the exact source media frame offset.
+    pub fn integrate_speed_ramp_frames(&self, local_frame: i64) -> i64 {
+        if local_frame <= 0 {
+            return 0;
+        }
+        if self.speed_ramp.is_empty() {
+            return (local_frame as f64 * self.speed).round() as i64;
+        }
+        let mut accum = 0.0_f64;
+        for f in 0..local_frame {
+            let s0 = self.evaluate_speed_at_local_frame(f);
+            let s1 = self.evaluate_speed_at_local_frame(f + 1);
+            accum += 0.5 * (s0 + s1);
+        }
+        accum.round() as i64
     }
 
     pub fn end_frame(&self) -> i64 {
@@ -347,16 +555,16 @@ impl Clip {
             return None;
         }
         let local_frame = timeline_frame - self.start_frame;
+        let effective_speed = self.evaluate_speed_at_local_frame(local_frame);
+        let integrated_offset = self.integrate_speed_ramp_frames(local_frame);
 
-        // 1. Compute source media frame considering speed, reverse, and freeze_frame
+        // 1. Compute source media frame considering speed/speed_ramp, reverse, and freeze_frame
         let source_frame = if let Some(frozen) = self.freeze_frame {
             frozen
         } else if self.reverse {
-            let offset = (local_frame as f64 * self.speed).round() as i64;
-            (self.source_out_frame - offset).max(self.source_in_frame)
+            (self.source_out_frame - integrated_offset).max(self.source_in_frame)
         } else {
-            let offset = (local_frame as f64 * self.speed).round() as i64;
-            (self.source_in_frame + offset).min(self.source_out_frame)
+            (self.source_in_frame + integrated_offset).min(self.source_out_frame)
         };
 
         // 2. Evaluate Transform2D with keyframe overrides
@@ -415,6 +623,13 @@ impl Clip {
                     "SlideLeft" => {
                         transform.position_x += (1.0 - p) * -400.0;
                     }
+                    "WipeLeft" | "WipeRight" => {
+                        transform.opacity *= p;
+                    }
+                    "SpinIn" => {
+                        transform.opacity *= p;
+                        transform.rotation_deg += (1.0 - p) * -90.0;
+                    }
                     _ => {}
                 }
             }
@@ -437,6 +652,13 @@ impl Clip {
                     }
                     "SlideRight" => {
                         transform.position_x += (1.0 - p) * 400.0;
+                    }
+                    "WipeLeft" | "WipeRight" => {
+                        transform.opacity *= p;
+                    }
+                    "SpinOut" => {
+                        transform.opacity *= p;
+                        transform.rotation_deg += (1.0 - p) * 90.0;
                     }
                     _ => {}
                 }
@@ -469,6 +691,10 @@ impl Clip {
             hue: self.evaluate_property("color.hue", local_frame, self.color.hue),
             vignette: self.evaluate_property("color.vignette", local_frame, self.color.vignette),
             lut_path: self.color.lut_path.clone(),
+            lift: self.color.lift.clone(),
+            gamma: self.color.gamma.clone(),
+            gain: self.color.gain.clone(),
+            rgb_curve_luma: self.color.rgb_curve_luma.clone(),
         };
 
         // 5. Evaluate Audio linear gain (dB + fade-in + fade-out envelope)
@@ -499,12 +725,16 @@ impl Clip {
             clip_id: self.id.clone(),
             local_frame,
             source_frame,
+            effective_speed,
             transform,
             crop: self.crop.clone(),
             color,
             audio_linear_gain,
             audio_pan,
             transition_progress,
+            active_masks: self.masks.iter().filter(|m| m.enabled).cloned().collect(),
+            chroma_key: self.chroma_key.as_ref().filter(|ck| ck.enabled).cloned(),
+            nested_sequence_id: self.nested_sequence_id.clone(),
         })
     }
 

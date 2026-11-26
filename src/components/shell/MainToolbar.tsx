@@ -17,6 +17,7 @@ import {
   CornerUpLeft,
   Link,
   Flag,
+  Layers,
 } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/useWorkspaceStore';
 import { useProjectStore } from '../../store/useProjectStore';
@@ -52,6 +53,7 @@ export const MainToolbar: React.FC = () => {
   const deleteSelectedClip = useProjectStore((s) => s.deleteSelectedClip);
   const rippleDeleteClip = useProjectStore((s) => s.rippleDeleteClip);
   const groupSelectedClips = useProjectStore((s) => s.groupSelectedClips);
+  const nestSelectedClips = useProjectStore((s) => s.nestSelectedClips);
   const addMarkerAtFrame = useProjectStore((s) => s.addMarkerAtFrame);
   const addClipToTrack = useProjectStore((s) => s.addClipToTrack);
 
@@ -181,6 +183,17 @@ export const MainToolbar: React.FC = () => {
           className="p-1.5 rounded text-callisto-muted hover:text-violet-300 hover:bg-callisto-elevated disabled:opacity-40"
         >
           <Link className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => nestSelectedClips()}
+          disabled={!selectedClipId}
+          title="Nest Selected Clip(s) into Sub-Sequence"
+          className="px-2 py-1 rounded bg-callisto-elevated hover:bg-cyan-500/20 text-cyan-300 flex items-center gap-1 disabled:opacity-40"
+        >
+          <Layers className="w-3.5 h-3.5" />
+          <span>Nest Sequence</span>
         </button>
 
         <button

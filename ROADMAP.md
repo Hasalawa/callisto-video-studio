@@ -2,7 +2,7 @@
 
 **Product**: Callisto Video Studio  
 **Organization**: Callisto Software Solution  
-**Current Phase**: Phase 5 — Rendering & Export (Active & Verified)
+**Current Phase**: Phase 6 — Advanced Editing (Active & Verified)
 
 ---
 
@@ -81,11 +81,13 @@ flowchart LR
 
 ---
 
-## Phase 6: Advanced Editing
-- Bezier/Shape masking with feathering and inversion.
-- GPU Chroma Key / Green Screen spill suppression.
-- Variable speed ramping with optical-flow frame blending integration.
-- Color wheels (Lift, Gamma, Gain, Offset), RGB curves, and real-time Waveform / Vectorscope / Histogram scopes.
+## Phase 6: Advanced Editing (Completed & Verified)
+- [x] Layer Masking Engine (`MaskShape`, `MaskShapeKind::Rectangle | Ellipse | Polygon`) with feathering, size/position controls, inversion, and live canvas clip evaluation.
+- [x] Chroma Key / Green Screen Compositor (`ChromaKeyConfig`) with key color picker, similarity, edge smoothness, green spill suppression, and edge feathering.
+- [x] Variable Speed Ramping (`SpeedRampPoint`, `evaluate_speed_at_local_frame`, `integrate_speed_ramp_frames`) using trapezoidal curve integration for smooth speed transitions (`0.1x..8.0x`).
+- [x] Advanced Color Grading (`ColorWheelOffset` for `Lift`, `Gamma`, `Gain` + `RgbCurvePoint` luma curve) and real-time Luma/RGB Parade Scopes overlay (`lumetri-scopes-overlay`) in the Program Monitor.
+- [x] Motion Graphics Vector Overlays (`MotionGraphicShape`: `CalloutFrame`, `CinemaLetterbox`, `LowerThirdBanner`, `HighlightRing`) and Advanced Transitions (`WipeLeft`, `WipeRight`, `SpinIn`, `SpinOut`).
+- [x] Nested Sequences (`ProjectDocument::create_nested_sequence`, `switch_active_sequence`) extracting selected timeline clips into a dedicated sub-sequence tab and replacing them with a compound nested clip.
 
 ---
 

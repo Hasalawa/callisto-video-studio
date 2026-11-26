@@ -68,6 +68,8 @@ pub fn run() {
             commands::upsert_clip_keyframe,
             commands::remove_clip_keyframe,
             commands::set_clip_transition,
+            commands::create_nested_sequence,
+            commands::switch_active_sequence,
             commands::get_user_preferences,
             commands::save_user_preferences,
             commands::get_hardware_encoding_capabilities,

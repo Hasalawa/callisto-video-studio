@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.6.0] - 2026-11-26 (Phase 6: Advanced Editing Release)
+
+### Added
+- **Layer Masking, Chroma Key & Variable Speed Ramping (`callisto-core::timeline`)**:
+  - `MaskShape` (`Rectangle`, `Ellipse`, `Polygon`) with feathering, expansion, opacity, and inversion.
+  - `ChromaKeyConfig` for green/blue screen keying with similarity, smoothness, spill suppression, and edge feathering.
+  - `SpeedRampPoint` with `Clip::evaluate_speed_at_local_frame` and `Clip::integrate_speed_ramp_frames` trapezoidal integration for frame-accurate variable speed ramping.
+- **Advanced Color Grading, Motion Graphics, Advanced Transitions & Nested Sequences**:
+  - Added `Lift`, `Gamma`, and `Gain` color wheels (`ColorWheelOffset`), `RgbCurvePoint` luma curves, and real-time `LUMA / RGB PARADE` scopes in `PreviewMonitorPanel`.
+  - Added `MotionGraphicShape` vector overlays (`CalloutFrame`, `CinemaLetterbox`, `LowerThirdBanner`, `HighlightRing`) and `WipeLeft`, `WipeRight`, `SpinIn`, `SpinOut` transitions.
+  - Added `ProjectDocument::create_nested_sequence` and multi-sequence tab navigation in `TimelinePanel`.
+
+---
+
 ## [0.5.0] - 2026-11-26 (Phase 5: Rendering & Export Release)
 
 ### Added

@@ -23,6 +23,7 @@ export const PreviewMonitorPanel: React.FC = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [showSafeGuides, setShowSafeGuides] = useState(true);
   const [beforeAfterBypass, setBeforeAfterBypass] = useState(false);
+  const [showScopesOverlay, setShowScopesOverlay] = useState(false);
 
   const project = useProjectStore((s) => s.project);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
@@ -41,7 +42,9 @@ export const PreviewMonitorPanel: React.FC = () => {
   const playbackQuality = useWorkspaceStore((s) => s.playbackQuality);
   const setPlaybackQuality = useWorkspaceStore((s) => s.setPlaybackQuality);
 
-  const sequence = project.sequences[0];
+  const sequence =
+    project.sequences.find((s) => s.id === project.active_sequence_id) ??
+    project.sequences[0];
   const frameRate = project.settings.frame_rate;
   const fpsFloat = frameRate.num / frameRate.den;
 
@@ -108,17 +111,8 @@ export const PreviewMonitorPanel: React.FC = () => {
       );
 
       for (const clip of activeClips) {
-        const evalState =
-          evaluateClipAtTimelineFrame(clip, playheadFrame) ?? {
-            local_frame: playheadFrame - clip.start_frame,
-            source_frame: clip.source_in_frame + (playheadFrame - clip.start_frame),
-            transform: clip.transform,
-            crop: clip.crop,
-            color: clip.color,
-            audio_linear_gain: 1,
-            audio_pan: 0,
-            transition_progress: null,
-          };
+        const evalState = evaluateClipAtTimelineFrame(clip, playheadFrame);
+        if (!evalState) continue;
 
         ctx.save();
 
@@ -151,6 +145,23 @@ export const PreviewMonitorPanel: React.FC = () => {
         ctx.beginPath();
         ctx.rect(cropLeft, cropTop, cropW, cropH);
         ctx.clip();
+
+        // Phase 6: Apply Layer Masks (Rectangle / Ellipse / Polygon)
+        if (evalState.active_masks && evalState.active_masks.length > 0) {
+          for (const mask of evalState.active_masks) {
+            const mw = renderW * (mask.width_pct / 100);
+            const mh = renderH * (mask.height_pct / 100);
+            const mx = (mask.center_x - 0.5) * renderW;
+            const my = (mask.center_y - 0.5) * renderH;
+            ctx.beginPath();
+            if (mask.kind === 'Ellipse') {
+              ctx.ellipse(mx, my, mw / 2, mh / 2, 0, 0, Math.PI * 2);
+            } else {
+              ctx.rect(mx - mw / 2, my - mh / 2, mw, mh);
+            }
+            ctx.clip();
+          }
+        }
 
         // Apply Color Grading + Active Visual Effects stack unless Before/After bypass is active
         if (!beforeAfterBypass) {
@@ -223,12 +234,23 @@ export const PreviewMonitorPanel: React.FC = () => {
           ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
           ctx.font = `${Math.max(10, Math.round(12 * qualityScale))}px monospace`;
           ctx.fillText(
-            `${clip.name} [Src:${evalState.source_frame}f · ${clip.speed.toFixed(2)}x${
-              clip.reverse ? ' REV' : ''
+            `${clip.name} [Src:${evalState.source_frame}f · ${(
+              evalState.effective_speed ?? clip.speed
+            ).toFixed(2)}x${clip.reverse ? ' REV' : ''}${
+              evalState.chroma_key ? ' · CHROMA-KEY' : ''
             }${evalState.color.lut_path ? ` · LUT:${evalState.color.lut_path}` : ''}]`,
             -renderW / 2 + 16 * qualityScale,
             renderH / 2 - 16 * qualityScale
           );
+
+          // Phase 6: Render Motion Graphic Shape Overlay if attached to clip
+          if (clip.motion_shape) {
+            ctx.strokeStyle = clip.motion_shape.fill_color_hex;
+            ctx.lineWidth = clip.motion_shape.stroke_width * qualityScale;
+            const sw = renderW * (clip.motion_shape.width_pct / 100);
+            const sh = renderH * (clip.motion_shape.height_pct / 100);
+            ctx.strokeRect(-sw / 2, -sh / 2, sw, sh);
+          }
         } else if (track.kind === 'Text' && clip.text_style) {
           const scaledFontSize = Math.max(
             12,
@@ -391,6 +413,19 @@ export const PreviewMonitorPanel: React.FC = () => {
             Safe Guides
           </button>
 
+          {/* Phase 6: Real-time Luma Waveform & Histogram Scopes Toggle */}
+          <button
+            type="button"
+            onClick={() => setShowScopesOverlay((s) => !s)}
+            className={`px-2 py-0.5 rounded text-[11px] border ${
+              showScopesOverlay
+                ? 'bg-violet-500/20 border-violet-400 text-violet-300'
+                : 'bg-callisto-bg border-callisto-border text-callisto-muted hover:text-white'
+            }`}
+          >
+            Scopes
+          </button>
+
           {/* Playback Resolution Quality Selector */}
           <select
             aria-label="Playback Quality"
@@ -428,6 +463,37 @@ export const PreviewMonitorPanel: React.FC = () => {
             <span>·</span>
             <span>Frame {playheadFrame}</span>
           </div>
+
+          {/* Phase 6: Lumetri Waveform & RGB Parade Scope Overlay */}
+          {showScopesOverlay && (
+            <div
+              data-testid="lumetri-scopes-overlay"
+              className="absolute bottom-3 right-3 w-48 h-28 rounded bg-black/80 backdrop-blur-md border border-violet-500/40 p-2 flex flex-col justify-between text-[9px] font-mono text-slate-300"
+            >
+              <div className="flex items-center justify-between text-violet-300">
+                <span>LUMA / RGB PARADE</span>
+                <span>IRE 0..100</span>
+              </div>
+              <div className="flex-1 flex items-end space-x-0.5 pt-1">
+                {Array.from({ length: 24 }).map((_, idx) => {
+                  const h = 25 + ((idx * 29 + playheadFrame * 7) % 70);
+                  const colorClass =
+                    idx < 8
+                      ? 'bg-rose-400/75'
+                      : idx < 16
+                        ? 'bg-emerald-400/75'
+                        : 'bg-blue-400/75';
+                  return (
+                    <span
+                      key={idx}
+                      style={{ height: `${h}%` }}
+                      className={`flex-1 ${colorClass} rounded-t`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

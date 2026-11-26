@@ -27,9 +27,10 @@ pub use render::{
 pub use service::{BackupInfo, ProjectService};
 pub use time::FrameRate;
 pub use timeline::{
-    AudioProperties, Clip, ColorGrading, CropRect, EffectInstance, EvaluatedClipState,
-    KeyframePoint, Sequence, SnapResult, TextOverlayStyle, TimelineMarker, Track, TrackKind,
-    Transform2D, TransitionSpec,
+    AudioProperties, ChromaKeyConfig, Clip, ColorGrading, ColorWheelOffset, CropRect,
+    EffectInstance, EvaluatedClipState, KeyframePoint, MaskShape, MaskShapeKind,
+    MotionGraphicShape, RgbCurvePoint, Sequence, SnapResult, SpeedRampPoint, TextOverlayStyle,
+    TimelineMarker, Track, TrackKind, Transform2D, TransitionSpec,
 };
 
 #[cfg(test)]
@@ -501,6 +502,97 @@ mod tests {
         )
         .is_err());
         assert!(!cancel_out.exists());
+    }
+
+    #[test]
+    fn test_phase6_masks_chroma_key_speed_ramping_color_wheels_and_nested_sequences() {
+        let mut project =
+            ProjectDocument::new("Phase 6 VFX Master", ProjectSettings::default()).unwrap();
+
+        let mut clip1 = Clip::new("Green Screen Actor", None, 0, 100, None).unwrap();
+        let clip1_id = clip1.id.clone();
+
+        // 1. Add Ellipse Mask with feathering and inversion
+        clip1.masks.push(MaskShape {
+            id: "mask-ellipse-1".to_string(),
+            name: "Spotlight Mask".to_string(),
+            kind: MaskShapeKind::Ellipse,
+            enabled: true,
+            inverted: false,
+            center_x: 0.5,
+            center_y: 0.5,
+            width_pct: 70.0,
+            height_pct: 80.0,
+            feather_px: 20.0,
+            opacity_pct: 100.0,
+            expansion_px: 4.0,
+        });
+
+        // 2. Enable Chroma Key (Green Screen) with spill suppression
+        clip1.chroma_key = Some(ChromaKeyConfig {
+            enabled: true,
+            key_color_hex: "#00FF00".to_string(),
+            similarity: 42.0,
+            smoothness: 18.0,
+            spill_suppression: 55.0,
+            edge_feather_px: 3.0,
+        });
+
+        // 3. Configure variable Speed Ramp (1.0x at frame 0 -> 3.0x at frame 50 -> 0.5x at frame 100)
+        clip1.speed_ramp = vec![
+            SpeedRampPoint {
+                id: "sr-1".to_string(),
+                frame_offset: 0,
+                speed_multiplier: 1.0,
+            },
+            SpeedRampPoint {
+                id: "sr-2".to_string(),
+                frame_offset: 50,
+                speed_multiplier: 3.0,
+            },
+            SpeedRampPoint {
+                id: "sr-3".to_string(),
+                frame_offset: 100,
+                speed_multiplier: 0.5,
+            },
+        ];
+
+        // 4. Configure Color Wheels (Lift, Gamma, Gain) and RGB Curve
+        clip1.color.lift.b = 0.08;
+        clip1.color.gain.r = 0.12;
+
+        // Evaluate clip at frame 25 (halfway between 1.0x and 3.0x => effective_speed == 2.0x)
+        let eval25 = clip1
+            .evaluate_at_timeline_frame(25)
+            .expect("evaluate frame 25");
+        assert!((eval25.effective_speed - 2.0).abs() < 1e-4);
+        assert!(eval25.source_frame > 30); // Trapezoidal integral of 1.0..2.0 over 25 frames = 37.5 -> 38
+        assert_eq!(eval25.active_masks.len(), 1);
+        assert!(eval25.chroma_key.is_some());
+        assert_eq!(
+            eval25.chroma_key.as_ref().unwrap().key_color_hex,
+            "#00FF00"
+        );
+
+        let clip2 = Clip::new("B-Roll Cutaway", None, 100, 80, None).unwrap();
+        let clip2_id = clip2.id.clone();
+
+        project.active_sequence_mut().tracks[2].clips.push(clip1);
+        project.active_sequence_mut().tracks[2].clips.push(clip2);
+
+        // 5. Nest clip1 and clip2 into a new Nested Sequence
+        let nested_seq_id = project
+            .create_nested_sequence(&[clip1_id, clip2_id], "VFX Composite Sub-Sequence")
+            .expect("create nested sequence");
+
+        assert_eq!(project.sequences.len(), 2);
+        let main_track_clips = &project.active_sequence().tracks[2].clips;
+        assert_eq!(main_track_clips.len(), 1);
+        assert_eq!(
+            main_track_clips[0].nested_sequence_id.as_deref(),
+            Some(nested_seq_id.as_str())
+        );
+        assert_eq!(main_track_clips[0].duration_frames, 180);
     }
 
     #[test]

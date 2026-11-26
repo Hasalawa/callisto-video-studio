@@ -58,13 +58,16 @@ export function createDefaultClip(
   return {
     id: makeId('clip'),
     asset_id: assetId,
+    nested_sequence_id: null,
     name,
     start_frame: startFrame,
     duration_frames: durationFrames,
     source_in_frame: 0,
     source_out_frame: durationFrames,
     speed: 1.0,
+    speed_ramp: [],
     reverse: false,
+    freeze_frame: null,
     transform: {
       position_x: 0,
       position_y: 0,
@@ -89,6 +92,14 @@ export function createDefaultClip(
       hue: 0,
       vignette: 0,
       lut_path: null,
+      lift: { r: 0, g: 0, b: 0, luma: 0 },
+      gamma: { r: 0, g: 0, b: 0, luma: 0 },
+      gain: { r: 0, g: 0, b: 0, luma: 0 },
+      rgb_curve_luma: [
+        { input: 0, output: 0 },
+        { input: 0.5, output: 0.5 },
+        { input: 1, output: 1 },
+      ],
     },
     audio: {
       volume_db: 0,
@@ -120,6 +131,9 @@ export function createDefaultClip(
           template_kind: 'Title',
         }
       : null,
+    masks: [],
+    chroma_key: null,
+    motion_shape: null,
     effects: [],
     keyframes: [],
     transition_in: null,
@@ -1045,6 +1059,136 @@ export const CallistoIPC = {
             }
           : seq
       ),
+    };
+  },
+
+  async createNestedSequence(
+    project: ProjectDocument,
+    clipIds: string[],
+    name: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('create_nested_sequence', { project, clipIds, name });
+    }
+    const activeSeq =
+      project.sequences.find((s) => s.id === project.active_sequence_id) ??
+      project.sequences[0];
+    const extracted: Array<{ kind: TrackKind; clip: Clip }> = [];
+    let minStart = Number.MAX_SAFE_INTEGER;
+    let maxEnd = 0;
+    let hostTrackId: string | null = null;
+
+    const updatedTracks = activeSeq.tracks.map((track) => {
+      if (track.locked) return track;
+      const kept: Clip[] = [];
+      for (const c of track.clips) {
+        if (clipIds.includes(c.id)) {
+          minStart = Math.min(minStart, c.start_frame);
+          maxEnd = Math.max(maxEnd, c.start_frame + c.duration_frames);
+          if (!hostTrackId) hostTrackId = track.id;
+          extracted.push({ kind: track.kind, clip: structuredClone(c) });
+        } else {
+          kept.push(c);
+        }
+      }
+      return { ...track, clips: kept };
+    });
+
+    if (extracted.length === 0) {
+      throw new Error('Select at least one unlocked clip to create a nested sequence');
+    }
+
+    const nestedDur = Math.max(1, maxEnd - minStart);
+    const subSeqId = makeId('seq-nested');
+    const subSeq = {
+      id: subSeqId,
+      name: name.trim() || 'Nested Sequence',
+      width: project.settings.width,
+      height: project.settings.height,
+      frame_rate: project.settings.frame_rate,
+      markers: [],
+      tracks: [
+        {
+          id: makeId('trk-t'),
+          name: 'Text 1',
+          kind: 'Text' as TrackKind,
+          index: 0,
+          locked: false,
+          muted: false,
+          solo: false,
+          visible: true,
+          height_px: 52,
+          clips: extracted
+            .filter((e) => e.kind === 'Text')
+            .map((e) => ({ ...e.clip, start_frame: Math.max(0, e.clip.start_frame - minStart) })),
+        },
+        {
+          id: makeId('trk-v'),
+          name: 'Video 1',
+          kind: 'Video' as TrackKind,
+          index: 1,
+          locked: false,
+          muted: false,
+          solo: false,
+          visible: true,
+          height_px: 64,
+          clips: extracted
+            .filter((e) => e.kind === 'Video')
+            .map((e) => ({ ...e.clip, start_frame: Math.max(0, e.clip.start_frame - minStart) })),
+        },
+        {
+          id: makeId('trk-a'),
+          name: 'Audio 1',
+          kind: 'Audio' as TrackKind,
+          index: 2,
+          locked: false,
+          muted: false,
+          solo: false,
+          visible: true,
+          height_px: 58,
+          clips: extracted
+            .filter((e) => e.kind === 'Audio')
+            .map((e) => ({ ...e.clip, start_frame: Math.max(0, e.clip.start_frame - minStart) })),
+        },
+      ],
+    };
+
+    const compoundClip: Clip = {
+      ...createDefaultClip(`Nested: ${subSeq.name}`, minStart, nestedDur, null, null, '#06b6d4'),
+      nested_sequence_id: subSeqId,
+    };
+
+    const finalTracks = updatedTracks.map((t) =>
+      t.id === (hostTrackId ?? updatedTracks[2]?.id)
+        ? {
+            ...t,
+            clips: [...t.clips, compoundClip].sort((a, b) => a.start_frame - b.start_frame),
+          }
+        : t
+    );
+
+    return {
+      ...project,
+      metadata: { ...project.metadata, dirty: true, updated_at: new Date().toISOString() },
+      sequences: [
+        ...project.sequences.map((s) =>
+          s.id === activeSeq.id ? { ...s, tracks: finalTracks } : s
+        ),
+        subSeq,
+      ],
+    };
+  },
+
+  async switchActiveSequence(
+    project: ProjectDocument,
+    sequenceId: string
+  ): Promise<ProjectDocument> {
+    if (isTauriRuntime()) {
+      return invoke<ProjectDocument>('switch_active_sequence', { project, sequenceId });
+    }
+    return {
+      ...project,
+      active_sequence_id: sequenceId,
     };
   },
 

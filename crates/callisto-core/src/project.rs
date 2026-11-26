@@ -249,4 +249,92 @@ impl ProjectDocument {
         self.metadata.dirty = true;
         Ok(())
     }
+
+    /// Nests the specified clips from the active sequence into a brand-new sub-sequence
+    /// (`Sequence`) and replaces them on the active sequence with a single compound/nested clip
+    /// referencing `nested_sequence_id`.
+    pub fn create_nested_sequence(
+        &mut self,
+        clip_ids: &[String],
+        nested_name: impl Into<String>,
+    ) -> CallistoResult<String> {
+        if clip_ids.is_empty() {
+            return Err(CallistoError::ValidationError(
+                "Select at least one clip to create a nested sequence".to_string(),
+            ));
+        }
+        let name_str = nested_name.into().trim().to_string();
+        if name_str.is_empty() {
+            return Err(CallistoError::ValidationError(
+                "Nested sequence name cannot be empty".to_string(),
+            ));
+        }
+
+        let width = self.settings.width;
+        let height = self.settings.height;
+        let frame_rate = self.settings.frame_rate;
+
+        let mut extracted_clips = Vec::new();
+        let mut first_track_idx = None;
+        let mut min_start = i64::MAX;
+        let mut max_end = 0i64;
+
+        {
+            let active_seq = self.active_sequence_mut();
+            for (t_idx, track) in active_seq.tracks.iter_mut().enumerate() {
+                if track.locked {
+                    continue;
+                }
+                let mut i = 0;
+                while i < track.clips.len() {
+                    if clip_ids.contains(&track.clips[i].id) {
+                        let removed = track.clips.remove(i);
+                        min_start = min_start.min(removed.start_frame);
+                        max_end = max_end.max(removed.end_frame());
+                        if first_track_idx.is_none() {
+                            first_track_idx = Some(t_idx);
+                        }
+                        extracted_clips.push((track.kind, removed));
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+        }
+
+        if extracted_clips.is_empty() {
+            return Err(CallistoError::NotFound(
+                "No unlocked matching clips found to nest".to_string(),
+            ));
+        }
+
+        let nested_duration = (max_end - min_start).max(1);
+        let mut sub_seq = Sequence::new_default(&name_str, width, height, frame_rate);
+        let sub_seq_id = sub_seq.id.clone();
+
+        for (kind, mut clip) in extracted_clips {
+            clip.start_frame = (clip.start_frame - min_start).max(0);
+            if let Some(target_track) = sub_seq.tracks.iter_mut().find(|t| t.kind == kind) {
+                target_track.clips.push(clip);
+                target_track.sort_clips_by_start();
+            }
+        }
+
+        self.sequences.push(sub_seq);
+
+        // Insert the compound clip into the active sequence at min_start
+        let host_track_idx = first_track_idx.unwrap_or(2);
+        let mut compound_clip =
+            crate::timeline::Clip::new(format!("Nested: {}", name_str), None, min_start, nested_duration, None)?;
+        compound_clip.nested_sequence_id = Some(sub_seq_id.clone());
+        compound_clip.color_tag = "#06b6d4".to_string();
+
+        let active_seq = self.active_sequence_mut();
+        active_seq.tracks[host_track_idx].clips.push(compound_clip);
+        active_seq.tracks[host_track_idx].sort_clips_by_start();
+
+        self.metadata.updated_at = Utc::now();
+        self.metadata.dirty = true;
+        Ok(sub_seq_id)
+    }
 }
