@@ -344,6 +344,45 @@ export interface ExportJobRecord {
   completed_at: string | null;
 }
 
+export interface HardwareEncodingCapabilities {
+  ffmpeg_available: boolean;
+  h264_nvenc: boolean;
+  hevc_nvenc: boolean;
+  h264_qsv: boolean;
+  hevc_qsv: boolean;
+  h264_amf: boolean;
+  hevc_amf: boolean;
+  preferred_h264_encoder: string;
+  preferred_h265_encoder: string;
+}
+
+export interface CompiledRenderPlan {
+  project_id: string;
+  sequence_id: string;
+  width: number;
+  height: number;
+  frame_rate: FrameRate;
+  total_frames: number;
+  total_duration_secs: number;
+  video_instructions: Array<{
+    clip_id: string;
+    clip_name: string;
+    track_index: number;
+    start_frame: number;
+    duration_frames: number;
+    text_overlay: string | null;
+  }>;
+  audio_instructions: Array<{
+    clip_id: string;
+    clip_name: string;
+    start_frame: number;
+    duration_frames: number;
+    linear_gain: number;
+  }>;
+  selected_encoder: string;
+  ffmpeg_args: string[];
+}
+
 /**
  * Formats an integer frame index into SMPTE timecode "HH:MM:SS:FF".
  */

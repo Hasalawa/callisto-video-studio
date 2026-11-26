@@ -1,12 +1,15 @@
 use callisto_db::CallistoDatabase;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 pub struct AppState {
     pub db: Arc<CallistoDatabase>,
     pub app_data_dir: PathBuf,
     pub default_projects_dir: PathBuf,
     pub cache_dir: PathBuf,
+    pub export_cancel_tokens: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
 }
 
 impl AppState {
@@ -31,6 +34,7 @@ impl AppState {
             app_data_dir: base_dir,
             default_projects_dir: projects_dir,
             cache_dir,
+            export_cancel_tokens: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 }

@@ -417,6 +417,29 @@ impl CallistoDatabase {
         Ok(())
     }
 
+    pub fn update_export_job_status(
+        &self,
+        job_id: &str,
+        status: &str,
+        progress_pct: f64,
+        error_message: Option<&str>,
+        completed_at: Option<&str>,
+    ) -> DbResult<()> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        conn.execute(
+            r#"
+            UPDATE export_jobs
+            SET status = ?2,
+                progress_pct = ?3,
+                error_message = ?4,
+                completed_at = COALESCE(?5, completed_at)
+            WHERE id = ?1
+            "#,
+            params![job_id, status, progress_pct, error_message, completed_at],
+        )?;
+        Ok(())
+    }
+
     pub fn list_export_jobs(&self, project_id: &str) -> DbResult<Vec<ExportJobRecord>> {
         let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
         let mut stmt = conn.prepare(

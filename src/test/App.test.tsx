@@ -380,4 +380,44 @@ describe('Callisto Video Studio — Phase 1-3 Verification Suite', () => {
     expect(evalF50.transform.scale_x).toBeCloseTo(150, 2);
     expect(evalF50.transform.opacity).toBeCloseTo(100, 2);
   });
+
+  it('executes Phase 5 rendering and export: timeline compilation, hardware encoder probe, job execution, validation, and cancellation', async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(useProjectStore.getState().systemCapabilities).not.toBeNull();
+    });
+
+    // Open Export Manager modal
+    useWorkspaceStore.getState().setExportModalOpen(true);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Callisto Export Manager & Render Pipeline')
+      ).toBeInTheDocument();
+      expect(screen.getByText('Compiled Timeline Render Graph')).toBeInTheDocument();
+    });
+
+    const destInput = screen.getByLabelText('Destination File Path');
+    fireEvent.change(destInput, {
+      target: { value: 'D:/CallistoExports/Master_1080p_H264.mp4' },
+    });
+
+    const startBtn = screen.getByText('Start Render & Export');
+    fireEvent.click(startBtn);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('D:/CallistoExports/Master_1080p_H264.mp4')
+      ).toBeInTheDocument();
+    });
+
+    // Cancel job and verify status transitions to Cancelled
+    const cancelBtn = screen.getByTitle('Cancel Export Job');
+    fireEvent.click(cancelBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('Cancelled')).toBeInTheDocument();
+    });
+  });
 });

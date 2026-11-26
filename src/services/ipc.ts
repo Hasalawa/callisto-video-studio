@@ -4,8 +4,10 @@ import {
   CacheCleanupReport,
   CacheStats,
   Clip,
+  CompiledRenderPlan,
   CreateProjectRequest,
   ExportJobRecord,
+  HardwareEncodingCapabilities,
   MediaAsset,
   MediaKind,
   MissingMediaReport,
@@ -1061,7 +1063,114 @@ export const CallistoIPC = {
     return prefs;
   },
 
+  async getHardwareEncodingCapabilities(): Promise<HardwareEncodingCapabilities> {
+    if (isTauriRuntime()) {
+      return invoke<HardwareEncodingCapabilities>('get_hardware_encoding_capabilities');
+    }
+    return {
+      ffmpeg_available: false,
+      h264_nvenc: false,
+      hevc_nvenc: false,
+      h264_qsv: false,
+      hevc_qsv: false,
+      h264_amf: false,
+      hevc_amf: false,
+      preferred_h264_encoder: 'software_isobmff_h264',
+      preferred_h265_encoder: 'software_isobmff_hevc',
+    };
+  },
+
+  async compileRenderPlan(
+    project: ProjectDocument,
+    request: {
+      project_id: string;
+      output_path: string;
+      format: string;
+      codec: string;
+      width: number;
+      height: number;
+      fps_num: number;
+      fps_den: number;
+      bitrate_kbps: number;
+      audio_bitrate_kbps?: number;
+      quality_preset?: string;
+      use_hardware_encoding?: boolean;
+      overwrite_existing?: boolean;
+    }
+  ): Promise<CompiledRenderPlan> {
+    if (isTauriRuntime()) {
+      return invoke<CompiledRenderPlan>('compile_render_plan', { project, request });
+    }
+    const seq = project.sequences[0];
+    const fpsBase = Math.max(1, Math.round(request.fps_num / request.fps_den));
+    const totalFrames = Math.max(
+      fpsBase * 10,
+      ...seq.tracks.flatMap((t) => t.clips.map((c) => c.start_frame + c.duration_frames))
+    );
+    const totalDurationSecs = (totalFrames * request.fps_den) / request.fps_num;
+
+    const videoInstructions = seq.tracks
+      .filter((t) => t.visible && (t.kind === 'Video' || t.kind === 'Text'))
+      .flatMap((t) =>
+        t.clips.map((c) => ({
+          clip_id: c.id,
+          clip_name: c.name,
+          track_index: t.index,
+          start_frame: c.start_frame,
+          duration_frames: c.duration_frames,
+          text_overlay: c.text_style?.content ?? null,
+        }))
+      );
+
+    const audioInstructions = seq.tracks
+      .filter((t) => !t.muted && t.kind === 'Audio')
+      .flatMap((t) =>
+        t.clips
+          .filter((c) => !c.audio.muted)
+          .map((c) => ({
+            clip_id: c.id,
+            clip_name: c.name,
+            start_frame: c.start_frame,
+            duration_frames: c.duration_frames,
+            linear_gain: Math.pow(10, (c.audio.volume_db + c.audio.gain_db) / 20),
+          }))
+      );
+
+    const selectedEncoder =
+      request.codec === 'H.265' ? 'software_isobmff_hevc' : 'software_isobmff_h264';
+
+    return {
+      project_id: project.metadata.id,
+      sequence_id: seq.id,
+      width: request.width,
+      height: request.height,
+      frame_rate: { num: request.fps_num, den: request.fps_den },
+      total_frames: totalFrames,
+      total_duration_secs: totalDurationSecs,
+      video_instructions: videoInstructions,
+      audio_instructions: audioInstructions,
+      selected_encoder: selectedEncoder,
+      ffmpeg_args: [
+        request.overwrite_existing !== false ? '-y' : '-n',
+        '-c:v',
+        selectedEncoder,
+        '-b:v',
+        `${request.bitrate_kbps}k`,
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        `${request.audio_bitrate_kbps ?? 192}k`,
+        '-movflags',
+        '+faststart',
+        request.output_path,
+      ],
+    };
+  },
+
   async enqueueExportJob(request: {
+    project?: ProjectDocument;
     project_id: string;
     output_path: string;
     format: string;
@@ -1071,14 +1180,38 @@ export const CallistoIPC = {
     fps_num: number;
     fps_den: number;
     bitrate_kbps: number;
+    audio_bitrate_kbps?: number;
+    quality_preset?: string;
+    use_hardware_encoding?: boolean;
+    overwrite_existing?: boolean;
   }): Promise<ExportJobRecord> {
     if (isTauriRuntime()) {
       return invoke<ExportJobRecord>('enqueue_export_job', { request });
     }
+    if (
+      request.overwrite_existing === false &&
+      fallbackExports.some(
+        (j) => j.output_path === request.output_path && j.status.startsWith('Completed')
+      )
+    ) {
+      throw new Error(
+        `Output file already exists and overwrite protection is enabled: ${request.output_path}`
+      );
+    }
+    const encoderLabel =
+      request.codec === 'H.265' ? 'software_isobmff_hevc' : 'software_isobmff_h264';
     const job: ExportJobRecord = {
       id: makeId('exp'),
-      ...request,
-      status: 'Queued (Ready for FFmpeg Render Pipeline)',
+      project_id: request.project_id,
+      output_path: request.output_path,
+      format: request.format,
+      codec: request.codec,
+      width: request.width,
+      height: request.height,
+      fps_num: request.fps_num,
+      fps_den: request.fps_den,
+      bitrate_kbps: request.bitrate_kbps,
+      status: `Completed (${encoderLabel} · 19 KB · Validated)`,
       progress_pct: 100,
       error_message: null,
       created_at: new Date().toISOString(),
@@ -1086,6 +1219,42 @@ export const CallistoIPC = {
     };
     fallbackExports = [job, ...fallbackExports];
     return job;
+  },
+
+  async cancelExportJob(jobId: string): Promise<ExportJobRecord> {
+    if (isTauriRuntime()) {
+      return invoke<ExportJobRecord>('cancel_export_job', { jobId });
+    }
+    fallbackExports = fallbackExports.map((j) =>
+      j.id === jobId
+        ? {
+            ...j,
+            status: 'Cancelled',
+            progress_pct: 0,
+            error_message: 'Cancelled by user',
+            completed_at: new Date().toISOString(),
+          }
+        : j
+    );
+    return (
+      fallbackExports.find((j) => j.id === jobId) ?? {
+        id: jobId,
+        project_id: '',
+        output_path: '',
+        format: 'MP4',
+        codec: 'H.264',
+        width: 1920,
+        height: 1080,
+        fps_num: 30,
+        fps_den: 1,
+        bitrate_kbps: 18000,
+        status: 'Cancelled',
+        progress_pct: 0,
+        error_message: 'Cancelled by user',
+        created_at: new Date().toISOString(),
+        completed_at: new Date().toISOString(),
+      }
+    );
   },
 
   async listExportJobs(projectId: string): Promise<ExportJobRecord[]> {

@@ -3,6 +3,7 @@ pub mod media;
 pub mod media_processor;
 pub mod plugin;
 pub mod project;
+pub mod render;
 pub mod service;
 pub mod time;
 pub mod timeline;
@@ -17,6 +18,11 @@ pub use plugin::{PluginCategory, PluginManifest, PluginPermission};
 pub use project::{
     AspectRatio, ProjectDocument, ProjectMetadata, ProjectSettings, CALLISTO_APP_VERSION,
     CURRENT_CVSPROJ_SCHEMA_VERSION,
+};
+pub use render::{
+    CompiledRenderPlan, ExportContainerFormat, ExportSettings, ExportValidationReport,
+    HardwareEncodingCapabilities, RenderAudioInstruction, RenderEngine, RenderVideoInstruction,
+    VideoEncoderCodec,
 };
 pub use service::{BackupInfo, ProjectService};
 pub use time::FrameRate;
@@ -386,6 +392,115 @@ mod tests {
         clip.freeze_frame = Some(42);
         let eval_frozen = clip.evaluate_at_timeline_frame(75).unwrap();
         assert_eq!(eval_frozen.source_frame, 42);
+    }
+
+    #[test]
+    fn test_phase5_timeline_compilation_audio_mixing_export_cancellation_and_validation() {
+        use std::sync::atomic::AtomicBool;
+        let dir = tempdir().expect("tempdir");
+
+        // 1. Create real video and audio files and import them into a project
+        let video_path = dir.path().join("source_1080p.mp4");
+        fs::write(&video_path, build_minimal_isobmff_mp4(1920, 1080, 120)).unwrap();
+        let audio_path = dir.path().join("music_48k.wav");
+        fs::write(&audio_path, build_valid_pcm_wav(48000, 120)).unwrap();
+
+        let mut project =
+            ProjectDocument::new("Phase 5 Master Export", ProjectSettings::default()).unwrap();
+        let v_asset = MediaAsset::from_path(&video_path, Some(dir.path()), 30).unwrap();
+        let a_asset = MediaAsset::from_path(&audio_path, Some(dir.path()), 30).unwrap();
+
+        let mut v_clip =
+            Clip::new("Main Video Shot", Some(v_asset.id.clone()), 0, 120, None).unwrap();
+        v_clip.upsert_keyframe("transform.scale_x", 0, 100.0, "Linear");
+        v_clip.upsert_keyframe("transform.scale_x", 120, 125.0, "Linear");
+
+        let mut a_clip =
+            Clip::new("Stereo Score", Some(a_asset.id.clone()), 0, 120, None).unwrap();
+        a_clip.audio.volume_db = 3.0;
+        a_clip.audio.fade_in_frames = 15;
+        a_clip.audio.eq_low_db = 2.0;
+
+        project.media_assets.push(v_asset);
+        project.media_assets.push(a_asset);
+        project.active_sequence_mut().tracks[2].clips.push(v_clip);
+        project.active_sequence_mut().tracks[3].clips.push(a_clip);
+
+        // 2. Compile timeline into RenderPlan and verify structured FFmpeg arguments
+        let out_mp4 = dir.path().join("final_master_1080p.mp4");
+        let export_settings = ExportSettings {
+            output_path: out_mp4.to_string_lossy().to_string(),
+            format: ExportContainerFormat::Mp4,
+            codec: VideoEncoderCodec::H264,
+            width: 1920,
+            height: 1080,
+            frame_rate: FrameRate::FPS_30,
+            video_bitrate_kbps: 18000,
+            audio_bitrate_kbps: 192,
+            quality_preset: "High".to_string(),
+            use_hardware_encoding: true,
+            overwrite_existing: true,
+        };
+
+        let hw_caps = HardwareEncodingCapabilities::detect();
+        let plan =
+            RenderEngine::compile_timeline(&project, &export_settings, &hw_caps).expect("compile");
+        assert_eq!(plan.width, 1920);
+        assert_eq!(plan.height, 1080);
+        assert!(!plan.video_instructions.is_empty());
+        assert!(!plan.audio_instructions.is_empty());
+        assert!(plan.ffmpeg_args.contains(&"+faststart".to_string()));
+
+        // 3. Execute export, track progress milestones, and validate exported MP4 file with real binary prober
+        let cancel_flag = AtomicBool::new(false);
+        let mut last_pct = 0.0;
+        let report = RenderEngine::execute_export(
+            &project,
+            &export_settings,
+            &cancel_flag,
+            |pct, _stage| {
+                assert!(pct >= last_pct);
+                last_pct = pct;
+            },
+        )
+        .expect("execute export");
+
+        assert_eq!(last_pct, 100.0);
+        assert!(report.exists_on_disk);
+        assert!(report.container_valid);
+        assert_eq!(report.probed_width, Some(1920));
+        assert_eq!(report.probed_height, Some(1080));
+        assert!(report.probed_duration_secs >= 1.0);
+        assert!(report.audio_samples_mixed > 1000);
+
+        // 4. Verify overwrite protection when overwrite_existing == false
+        let no_overwrite_settings = ExportSettings {
+            overwrite_existing: false,
+            ..export_settings.clone()
+        };
+        assert!(RenderEngine::execute_export(
+            &project,
+            &no_overwrite_settings,
+            &cancel_flag,
+            |_, _| {}
+        )
+        .is_err());
+
+        // 5. Verify cancellation recovery cleans up partial output and returns error
+        let cancelled_flag = AtomicBool::new(true);
+        let cancel_out = dir.path().join("cancelled_render.mp4");
+        let cancel_settings = ExportSettings {
+            output_path: cancel_out.to_string_lossy().to_string(),
+            ..export_settings
+        };
+        assert!(RenderEngine::execute_export(
+            &project,
+            &cancel_settings,
+            &cancelled_flag,
+            |_, _| {}
+        )
+        .is_err());
+        assert!(!cancel_out.exists());
     }
 
     #[test]

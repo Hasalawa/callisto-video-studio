@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.5.0] - 2026-11-26 (Phase 5: Rendering & Export Release)
+
+### Added
+- **Timeline Render Compiler & Export Pipeline (`callisto-core::render`)**:
+  - `RenderEngine::compile_timeline`: Compiles visible video/text tracks and audible audio tracks into `CompiledRenderPlan` with structured FFmpeg argument arrays (`-movflags +faststart`, `-pix_fmt yuv420p`, `H.264`/`H.265`, `480p`/`720p`/`1080p`/`1440p`/`4K`, `24`/`25`/`30`/`50`/`60` FPS).
+  - `HardwareEncodingCapabilities::detect`: Probes `ffmpeg -encoders` for `h264_nvenc`, `hevc_nvenc`, `h264_qsv`, `hevc_qsv`, `h264_amf`, and `hevc_amf` with automatic runtime fallback to software encoding if a hardware encoder fails.
+  - `RenderEngine::mix_audio_buffer`: Mixes multi-track audio buses at 48 kHz stereo with constant-power panning, dB volume/gain, fade-in/out envelopes, 3-band EQ, and soft limiting.
+  - `RenderEngine::execute_export` & `RenderEngine::validate_exported_file`: Executes rendering with milestone progress callbacks, atomic cancellation (`AtomicBool`) with partial output cleanup, overwrite protection, and binary container validation via `probe_media_file`.
+- **SQLite Export Queue & Upgraded Export Manager UI (`callisto-db`, `src-tauri`, `ExportModal.tsx`)**:
+  - Added `update_export_job_status`, `get_hardware_encoding_capabilities`, `compile_render_plan`, and `cancel_export_job` Tauri IPC commands.
+  - Upgraded `ExportModal.tsx` with live compiled render graph preview, hardware encoder status badge, audio bitrate/quality profile selectors, overwrite protection toggle, progress bars, and job cancellation.
+
+---
+
 ## [0.4.0] - 2026-11-25 (Phase 4: Editing Features Release)
 
 ### Added

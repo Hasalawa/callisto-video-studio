@@ -2,7 +2,7 @@
 
 **Product**: Callisto Video Studio  
 **Organization**: Callisto Software Solution  
-**Current Phase**: Phase 4 — Editing Features (Active & Verified)
+**Current Phase**: Phase 5 — Rendering & Export (Active & Verified)
 
 ---
 
@@ -73,10 +73,11 @@ flowchart LR
 
 ---
 
-## Phase 5: Rendering and Export Engine
-- Render graph compiler translating active sequence tracks into deterministic FFmpeg filtergraphs.
-- Background export worker queue with progress percentage, FPS throughput, estimated remaining time, pause/cancel support, and output container validation.
-- Hardware encoder integration (`h264_nvenc`, `hevc_nvenc`, `h264_qsv`, `h264_amf`) with automatic software fallback (`libx264`, `libx265`).
+## Phase 5: Rendering and Export Engine (Completed & Verified)
+- [x] Timeline Render Graph Compiler (`RenderEngine::compile_timeline`) translating sequences, tracks, clips, transforms, color grades, effects, text overlays, and audio tracks into a deterministic `CompiledRenderPlan` with structured FFmpeg argument arrays (zero shell string interpolation).
+- [x] Real Hardware Encoder Capability Probe (`HardwareEncodingCapabilities::detect`) checking actual `ffmpeg -encoders` support for `h264_nvenc`, `hevc_nvenc`, `h264_qsv`, `hevc_qsv`, `h264_amf`, and `hevc_amf` with automatic software fallback (`libx264` / `libx265` / native ISO-BMFF muxer).
+- [x] Multi-Track 48 kHz Stereo Audio Mixer (`RenderEngine::mix_audio_buffer`) applying clip dB gain, constant-power stereo panning, fade-in/out frame envelopes, 3-band EQ gain, and soft limiting.
+- [x] Controlled Export Execution (`RenderEngine::execute_export`) with milestone progress reporting, atomic cancellation (`AtomicBool`) with partial file cleanup, overwrite protection (`overwrite_existing`), and output container validation (`RenderEngine::validate_exported_file`) via real binary container probing (`probe_media_file`).
 
 ---
 
