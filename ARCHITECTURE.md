@@ -4,7 +4,7 @@
 **Company**: Callisto Software Solution  
 **Application Class**: Desktop Non-Linear Video Editor (NLE)  
 **Primary Target**: Windows 10/11 x64 (Cross-platform foundation for Linux and macOS)  
-**Architecture Version**: 1.0.0 (Phase 1 Foundation)
+**Architecture Version**: 1.0.0 (Phases 1–8 Complete + Senior Engineering Governance)
 
 ---
 
@@ -17,7 +17,17 @@ Callisto Video Studio is engineered as an offline-first, non-destructive, modula
 2. **Rational Integer Frame Timing**: Floating-point timestamps cause cumulative drift in long-form video editing (especially at NTSC rates like `23.976` (`24000/1001`) and `29.97` (`30000/1001`)). Callisto uses integer frame indices paired with rational frame rates (`FrameRate { num, den }`).
 3. **Offline-First & Deterministic Recovery**: Projects are saved both to portable `.cvsproj` manifest files and indexed in a local SQLite WAL database with periodic autosave snapshots and crash-recovery journals.
 4. **Defense-in-Depth Security**: No arbitrary shell execution is exposed to the frontend. Every Tauri IPC command uses strongly typed request/response structs, canonical path validation, and bounded permissions.
-5. **Multi-Crate Rust Workspace**: Major engines are isolated into dedicated Rust workspace crates so they can be unit-tested headlessly without spinning up a WebView window.
+5. **Multi-Crate Rust Workspace & Single-Responsibility Modules**: Major engines are isolated into dedicated Rust workspace crates (`callisto-core`, `callisto-db`, `src-tauri`) and domain-focused command modules (`project_cmds`, `media_cmds`, `timeline_cmds`, `render_cmds`, `ai_cmds`, `system_cmds`) so they can be unit-tested headlessly without spinning up a WebView window.
+
+### Implemented Design Patterns
+| Design Pattern | Module / Location | Engineering Problem Solved |
+| --- | --- | --- |
+| **Command Pattern** | `crates/callisto-core/src/command.rs` (`TimelineCommand`, `CommandHistory`) & `src/store/useProjectStore.ts` | Encapsulates timeline mutations (`AddClip`, `SplitClip`, `TrimClip`, `MoveClip`, `SlipClip`, `RollEditClips`, `RippleDeleteClip`, `AddMarker`) with bounded undo/redo snapshot stacks. |
+| **Finite State Machine (FSM)** | `crates/callisto-core/src/render.rs` (`ExportJobState::can_transition_to`, `transition_to`) | Enforces explicit valid state transitions (`Queued -> Compiling -> Rendering -> Validating -> Completed / Failed / Cancelled`) and prevents invalid mutations on terminal states. |
+| **Builder Pattern** | `crates/callisto-core/src/render.rs` (`ExportSettingsBuilder`) | Fluent construction and invariant validation (output path, even pixel dimensions, positive bitrates) for complex export configurations. |
+| **Strategy & Adapter Patterns** | `crates/callisto-core/src/render.rs` (`HardwareEncodingCapabilities`) & `crates/callisto-core/src/ai.rs` (`AiAdapterConfig`, `AiProviderKind`) | Runtime selection between hardware (`h264_nvenc`, `h264_qsv`, `h264_amf`) and software (`libx264`) encoders, and between offline local AI processing and external providers. |
+| **Repository Pattern** | `crates/callisto-db/src/repository.rs` (`CallistoDatabase`) | Isolates all SQLite WAL queries, schema migrations, recent projects, preferences, cache tracking, and export job records behind a thread-safe repository interface. |
+| **Facade Pattern** | `ProjectService`, `RenderEngine`, `AiEngine`, `ProductionEngine` | Provides clean, high-level domain APIs over file I/O, crash recovery journals, multi-track compilation, audio mixing, and cryptographic release verification. |
 
 ---
 

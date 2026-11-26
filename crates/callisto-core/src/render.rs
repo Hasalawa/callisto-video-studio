@@ -17,6 +17,50 @@ pub enum ExportContainerFormat {
     Mov,
 }
 
+/// Finite State Machine (FSM) governing valid export job lifecycle state transitions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExportJobState {
+    Queued,
+    CompilingGraph,
+    RenderingFrames,
+    MixingAudio,
+    EncodingContainer,
+    ValidatingOutput,
+    Completed,
+    Paused,
+    Cancelled,
+    Failed,
+}
+
+impl ExportJobState {
+    /// Enforces valid state transitions in the Export Job Finite State Machine.
+    pub fn can_transition_to(&self, next: ExportJobState) -> bool {
+        use ExportJobState::*;
+        match (*self, next) {
+            (Queued, CompilingGraph | Cancelled | Failed) => true,
+            (CompilingGraph, RenderingFrames | Paused | Cancelled | Failed) => true,
+            (RenderingFrames, MixingAudio | Paused | Cancelled | Failed) => true,
+            (MixingAudio, EncodingContainer | Paused | Cancelled | Failed) => true,
+            (EncodingContainer, ValidatingOutput | Paused | Cancelled | Failed) => true,
+            (ValidatingOutput, Completed | Failed | Cancelled) => true,
+            (Paused, CompilingGraph | RenderingFrames | MixingAudio | EncodingContainer | Cancelled) => true,
+            _ => false,
+        }
+    }
+
+    pub fn transition_to(&mut self, next: ExportJobState) -> CallistoResult<()> {
+        if self.can_transition_to(next) {
+            *self = next;
+            Ok(())
+        } else {
+            Err(CallistoError::ValidationError(format!(
+                "Invalid export FSM state transition from {:?} to {:?}",
+                self, next
+            )))
+        }
+    }
+}
+
 impl ExportContainerFormat {
     pub fn from_str_name(s: &str) -> CallistoResult<Self> {
         match s.trim().to_ascii_uppercase().as_str() {
@@ -150,6 +194,110 @@ pub struct ExportSettings {
     pub quality_preset: String,
     pub use_hardware_encoding: bool,
     pub overwrite_existing: bool,
+}
+
+/// Builder Pattern for constructing validated `ExportSettings` without excessive positional/boolean arguments.
+#[derive(Debug, Clone)]
+pub struct ExportSettingsBuilder {
+    output_path: String,
+    format: ExportContainerFormat,
+    codec: VideoEncoderCodec,
+    width: u32,
+    height: u32,
+    frame_rate: FrameRate,
+    video_bitrate_kbps: u32,
+    audio_bitrate_kbps: u32,
+    quality_preset: String,
+    use_hardware_encoding: bool,
+    overwrite_existing: bool,
+}
+
+impl ExportSettingsBuilder {
+    pub fn new(output_path: impl Into<String>) -> Self {
+        Self {
+            output_path: output_path.into(),
+            format: ExportContainerFormat::Mp4,
+            codec: VideoEncoderCodec::H264,
+            width: 1920,
+            height: 1080,
+            frame_rate: FrameRate::FPS_30,
+            video_bitrate_kbps: 18000,
+            audio_bitrate_kbps: 192,
+            quality_preset: "High".to_string(),
+            use_hardware_encoding: true,
+            overwrite_existing: true,
+        }
+    }
+
+    pub fn format(mut self, format: ExportContainerFormat) -> Self {
+        self.format = format;
+        self
+    }
+
+    pub fn codec(mut self, codec: VideoEncoderCodec) -> Self {
+        self.codec = codec;
+        self
+    }
+
+    pub fn resolution(mut self, width: u32, height: u32) -> Self {
+        self.width = width;
+        self.height = height;
+        self
+    }
+
+    pub fn frame_rate(mut self, frame_rate: FrameRate) -> Self {
+        self.frame_rate = frame_rate;
+        self
+    }
+
+    pub fn bitrates(mut self, video_kbps: u32, audio_kbps: u32) -> Self {
+        self.video_bitrate_kbps = video_kbps;
+        self.audio_bitrate_kbps = audio_kbps;
+        self
+    }
+
+    pub fn quality_preset(mut self, preset: impl Into<String>) -> Self {
+        self.quality_preset = preset.into();
+        self
+    }
+
+    pub fn hardware_encoding(mut self, enabled: bool) -> Self {
+        self.use_hardware_encoding = enabled;
+        self
+    }
+
+    pub fn overwrite_existing(mut self, allow: bool) -> Self {
+        self.overwrite_existing = allow;
+        self
+    }
+
+    pub fn build(self) -> CallistoResult<ExportSettings> {
+        let trimmed = self.output_path.trim().to_string();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            return Err(CallistoError::SecurityViolation(
+                "Export output_path is empty or contains null byte".to_string(),
+            ));
+        }
+        if self.width == 0 || self.height == 0 {
+            return Err(CallistoError::ValidationError(
+                "Export width and height must be positive".to_string(),
+            ));
+        }
+        FrameRate::new(self.frame_rate.num, self.frame_rate.den)?;
+        Ok(ExportSettings {
+            output_path: trimmed,
+            format: self.format,
+            codec: self.codec,
+            width: self.width,
+            height: self.height,
+            frame_rate: self.frame_rate,
+            video_bitrate_kbps: self.video_bitrate_kbps.max(250),
+            audio_bitrate_kbps: self.audio_bitrate_kbps.max(64),
+            quality_preset: self.quality_preset,
+            use_hardware_encoding: self.use_hardware_encoding,
+            overwrite_existing: self.overwrite_existing,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

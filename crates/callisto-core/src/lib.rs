@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod command;
 pub mod error;
 pub mod media;
 pub mod media_processor;
@@ -14,6 +15,7 @@ pub use ai::{
     AiAdapterConfig, AiEngine, AiProviderKind, HighlightSuggestion, SceneCutBoundary,
     SilenceInterval, SubtitleSegment,
 };
+pub use command::{CommandHistory, TimelineCommand};
 pub use error::{CallistoError, CallistoResult};
 pub use media::{MediaAsset, MediaKind, MissingMediaReport, ProxyStatus};
 pub use media_processor::{
@@ -30,9 +32,9 @@ pub use release::{
     SignedUpdateManifest,
 };
 pub use render::{
-    CompiledRenderPlan, ExportContainerFormat, ExportSettings, ExportValidationReport,
-    HardwareEncodingCapabilities, RenderAudioInstruction, RenderEngine, RenderVideoInstruction,
-    VideoEncoderCodec,
+    CompiledRenderPlan, ExportContainerFormat, ExportJobState, ExportSettings,
+    ExportSettingsBuilder, ExportValidationReport, HardwareEncodingCapabilities,
+    RenderAudioInstruction, RenderEngine, RenderVideoInstruction, VideoEncoderCodec,
 };
 pub use service::{BackupInfo, ProjectService};
 pub use time::FrameRate;
@@ -756,6 +758,80 @@ mod tests {
             serde_json::from_value(phase1_legacy_json).expect("deserialize legacy v1 project");
         assert!(migrated.validate().is_ok());
         assert_eq!(migrated.metadata.name, "Legacy Phase 1 Project");
+    }
+
+    #[test]
+    fn test_command_pattern_history_export_fsm_and_builder_pattern() {
+        let mut project =
+            ProjectDocument::new("Governance Pattern Suite", ProjectSettings::default()).unwrap();
+        let mut history = CommandHistory::new(20);
+
+        let v1_track_id = project.active_sequence().tracks[2].id.clone();
+
+        // 1. Execute AddClip via Command Pattern
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::AddClip {
+                    track_id: v1_track_id.clone(),
+                    name: "Command Clip A".to_string(),
+                    asset_id: None,
+                    start_frame: 0,
+                    duration_frames: 150,
+                    text_content: None,
+                },
+            )
+            .expect("execute AddClip command");
+        assert_eq!(project.active_sequence().tracks[2].clips.len(), 1);
+        let clip_id = project.active_sequence().tracks[2].clips[0].id.clone();
+
+        // 2. Execute SplitClip via Command Pattern
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::SplitClip {
+                    clip_id: clip_id.clone(),
+                    split_frame: 60,
+                },
+            )
+            .expect("execute SplitClip command");
+        assert_eq!(project.active_sequence().tracks[2].clips.len(), 2);
+        assert_eq!(history.undo_count(), 2);
+
+        // 3. Undo SplitClip -> restores 1 clip
+        assert!(history.undo(&mut project));
+        assert_eq!(project.active_sequence().tracks[2].clips.len(), 1);
+        assert_eq!(history.redo_count(), 1);
+
+        // 4. Redo SplitClip -> re-applies split to 2 clips
+        assert!(history.redo(&mut project).expect("redo SplitClip"));
+        assert_eq!(project.active_sequence().tracks[2].clips.len(), 2);
+
+        // 5. Verify ExportJobState Finite State Machine (FSM) transitions
+        let mut fsm = ExportJobState::Queued;
+        assert!(fsm.transition_to(ExportJobState::CompilingGraph).is_ok());
+        assert!(fsm.transition_to(ExportJobState::RenderingFrames).is_ok());
+        assert!(fsm.transition_to(ExportJobState::MixingAudio).is_ok());
+        assert!(fsm.transition_to(ExportJobState::EncodingContainer).is_ok());
+        assert!(fsm.transition_to(ExportJobState::ValidatingOutput).is_ok());
+        assert!(fsm.transition_to(ExportJobState::Completed).is_ok());
+        // Invalid backward transition from Completed -> RenderingFrames must fail
+        assert!(fsm.transition_to(ExportJobState::RenderingFrames).is_err());
+
+        // 6. Verify ExportSettingsBuilder pattern
+        let settings = ExportSettingsBuilder::new("D:/Exports/master.mp4")
+            .format(ExportContainerFormat::Mp4)
+            .codec(VideoEncoderCodec::H264)
+            .resolution(3840, 2160)
+            .frame_rate(FrameRate::FPS_60)
+            .bitrates(45000, 320)
+            .hardware_encoding(true)
+            .overwrite_existing(false)
+            .build()
+            .expect("build export settings");
+        assert_eq!(settings.width, 3840);
+        assert_eq!(settings.video_bitrate_kbps, 45000);
+        assert!(!settings.overwrite_existing);
     }
 
     #[test]
