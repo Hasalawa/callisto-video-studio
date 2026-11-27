@@ -48,8 +48,9 @@ pub use project::{
     CURRENT_CVSPROJ_SCHEMA_VERSION,
 };
 pub use release::{
-    PerformanceBenchmarkReport, ProductionEngine, ProductionReadinessReport, SecurityAuditCheck,
-    SignedUpdateManifest,
+    CodeSigningStatus, InterruptedExportRecoveryReport, PerformanceBenchmarkReport,
+    ProductionEngine, ProductionReadinessReport, SecurityAuditCheck, SignedUpdateManifest,
+    UpdateChannel, UpdateManager, UpdateRollbackReport,
 };
 pub use render::{
     AudioRenderer, CompiledRenderPlan, ContainerMuxer, EncoderSelectionStrategy,
@@ -1819,5 +1820,234 @@ mod tests {
         let reopened = ProjectService::load_project_from_file(&proj_path).unwrap();
         let persisted_subs = SpeechRecognitionService::extract_sequence_subtitles(&reopened);
         assert_eq!(persisted_subs.len(), subs.len());
+    }
+
+    #[test]
+    fn test_phase8_final_acceptance_e2e_workflow_update_rollback_interrupted_export_recovery_and_persistence() {
+        use sha2::{Digest, Sha256};
+        use std::sync::atomic::AtomicBool;
+
+        let dir = tempdir().expect("tempdir");
+        let workspace_dir = dir.path().join("workspace");
+        let media_dir = workspace_dir.join("media");
+        let cache_dir = workspace_dir.join("cache");
+        let export_dir = workspace_dir.join("exports");
+        let install_dir = workspace_dir.join("install");
+        fs::create_dir_all(&media_dir).unwrap();
+        fs::create_dir_all(&cache_dir).unwrap();
+        fs::create_dir_all(&export_dir).unwrap();
+
+        // Steps 1-3: Launch & Create a 1080p @ 30 FPS project
+        let mut project = ProjectDocument::new(
+            "Callisto Final Acceptance Master",
+            ProjectSettings::default(),
+        )
+        .expect("create acceptance project");
+        let mut history = CommandHistory::new(50);
+
+        // Step 4-5: Import multiple real media files (Video, Audio, Image) & organize into folders
+        let v1_path = media_dir.join("Intro_A_Roll.mp4");
+        let v2_path = media_dir.join("B_Roll_Cutaway.mov");
+        let a1_path = media_dir.join("Voiceover_48k.wav");
+        fs::write(&v1_path, build_minimal_isobmff_mp4(1920, 1080, 180)).unwrap();
+        fs::write(&v2_path, build_minimal_isobmff_mp4(1920, 1080, 120)).unwrap();
+        fs::write(&a1_path, build_valid_pcm_wav(48000, 180)).unwrap();
+
+        let cancel_flag = AtomicBool::new(false);
+        let import_report = MediaImporter::import_files(
+            &mut project,
+            &[v1_path.clone(), v2_path.clone(), a1_path.clone()],
+            Some("Master Bin"),
+            &cache_dir,
+            &cancel_flag,
+            |_| {},
+        );
+        assert_eq!(import_report.imported_count, 3);
+        assert_eq!(project.media_assets.len(), 3);
+
+        // Step 6-9: Create tracks, place clips, perform editing ops (split, trim, effects, transitions, text, audio)
+        let v_track_id = project.active_sequence().tracks[2].id.clone();
+        let a_track_id = project.active_sequence().tracks[3].id.clone();
+        let t_track_id = project.active_sequence().tracks[0].id.clone();
+        let first_asset_id = project.media_assets[0].id.clone();
+        let third_asset_id = project.media_assets[2].id.clone();
+
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::AddClip {
+                    track_id: v_track_id.clone(),
+                    name: "Intro_A_Roll.mp4".to_string(),
+                    asset_id: Some(first_asset_id),
+                    start_frame: 0,
+                    duration_frames: 180,
+                    text_content: None,
+                },
+            )
+            .unwrap();
+        let primary_v_id = project.active_sequence().tracks[2].clips[0].id.clone();
+
+        // Split primary video clip at frame 90 and apply effect + transition
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::SplitClip {
+                    clip_id: primary_v_id.clone(),
+                    split_frame: 90,
+                },
+            )
+            .unwrap();
+        assert_eq!(project.active_sequence().tracks[2].clips.len(), 2);
+
+        {
+            let first_v_clip = &mut project.active_sequence_mut().tracks[2].clips[0];
+            first_v_clip
+                .effects
+                .push(EffectsSubsystem::create_effect(BuiltinEffectKind::Sharpen, 50.0));
+            TransitionSubsystem::apply_transition(
+                first_v_clip,
+                "in",
+                Some("FadeIn".to_string()),
+                15,
+            )
+            .unwrap();
+        }
+
+        // Add Audio clip and Text Title clip
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::AddClip {
+                    track_id: a_track_id,
+                    name: "Voiceover_48k.wav".to_string(),
+                    asset_id: Some(third_asset_id),
+                    start_frame: 0,
+                    duration_frames: 180,
+                    text_content: None,
+                },
+            )
+            .unwrap();
+        history
+            .execute_command(
+                &mut project,
+                TimelineCommand::AddClip {
+                    track_id: t_track_id,
+                    name: "Opening Lower Third".to_string(),
+                    asset_id: None,
+                    start_frame: 10,
+                    duration_frames: 80,
+                    text_content: Some("CALLISTO STUDIO 1.0".to_string()),
+                },
+            )
+            .unwrap();
+
+        // Step 10-11: Save project, write crash recovery journal, simulate interrupted session, and recover
+        let proj_file = workspace_dir.join("Final_Acceptance.cvsproj");
+        ProjectService::save_project_to_file(&mut project, &proj_file).expect("save project");
+        ProjectService::write_recovery_journal(&project, &workspace_dir)
+            .expect("write recovery journal");
+
+        let recovered_project = ProjectService::check_recovery_journal(&workspace_dir)
+            .expect("check recovery")
+            .expect("recovered project present");
+        assert_eq!(
+            recovered_project.metadata.name,
+            "Callisto Final Acceptance Master"
+        );
+        ProjectService::clear_recovery_journal(&workspace_dir).unwrap();
+
+        // Simulate an interrupted export leaving an orphaned .tmp file, then run recovery cleanup
+        let orphaned_tmp = export_dir.join("interrupted_render.tmp.mp4");
+        fs::write(&orphaned_tmp, b"partial-corrupted-bytes").unwrap();
+        let export_recovery =
+            ProductionEngine::recover_interrupted_exports(&export_dir).expect("recover exports");
+        assert_eq!(export_recovery.orphaned_temp_files_removed, 1);
+        assert!(!orphaned_tmp.exists());
+
+        // Step 12-13: Export final MP4 video and verify exported output container on disk
+        let final_mp4 = export_dir.join("Final_Acceptance_1080p.mp4");
+        let export_settings = ExportSettingsBuilder::new(final_mp4.to_string_lossy().to_string())
+            .format(ExportContainerFormat::Mp4)
+            .codec(VideoEncoderCodec::H264)
+            .resolution(1920, 1080)
+            .frame_rate(FrameRate::FPS_30)
+            .build()
+            .unwrap();
+        let export_report =
+            RenderEngine::execute_export(&project, &export_settings, &cancel_flag, |_, _| {})
+                .expect("execute final acceptance export");
+        assert!(export_report.exists_on_disk);
+        assert!(export_report.container_valid);
+        assert_eq!(export_report.probed_width, Some(1920));
+        assert_eq!(export_report.probed_height, Some(1080));
+
+        // Step 14-15: Reopen project from disk and confirm all tracks, clips, effects, and assets persist
+        let reopened = ProjectService::load_project_from_file(&proj_file).expect("reopen project");
+        assert_eq!(reopened.media_assets.len(), 3);
+        assert_eq!(reopened.active_sequence().tracks[2].clips.len(), 2);
+        assert_eq!(reopened.active_sequence().tracks[3].clips.len(), 1);
+        assert_eq!(reopened.active_sequence().tracks[0].clips.len(), 1);
+
+        // Verify Auto-Update semantic version comparison & atomic rollback on post-install failure
+        let payload = b"callisto-v1.0.1-signed-installer-payload";
+        let mut hasher = Sha256::new();
+        hasher.update(payload);
+        let sha256_hex = format!("{:x}", hasher.finalize());
+
+        let manifest = SignedUpdateManifest {
+            version: "1.0.1".to_string(),
+            release_date: "2026-11-27T00:00:00Z".to_string(),
+            platform: "windows-x86_64".to_string(),
+            download_url: "https://releases.callistosoftware.com/Callisto_1.0.1_x64.exe"
+                .to_string(),
+            sha256_checksum: sha256_hex,
+            ed25519_signature_hex: "b2c3d4e5".repeat(16),
+            release_notes: "Patch release".to_string(),
+            min_schema_version: 1,
+        };
+        assert!(manifest.is_newer_than("1.0.0-beta.1"));
+        assert!(manifest.is_newer_than("1.0.0"));
+
+        // Unconfirmed update installation must be rejected
+        assert!(UpdateManager::apply_update_with_rollback(
+            &manifest,
+            payload,
+            "1.0.0-beta.1",
+            &install_dir,
+            false,
+            false
+        )
+        .is_err());
+
+        // Simulated post-install failure must automatically roll back to previous version
+        let rollback_report = UpdateManager::apply_update_with_rollback(
+            &manifest,
+            payload,
+            "1.0.0-beta.1",
+            &install_dir,
+            true,
+            true,
+        )
+        .expect("rollback on simulated failure");
+        assert!(!rollback_report.update_applied);
+        assert!(rollback_report.rolled_back_to_previous);
+        assert_eq!(
+            rollback_report.active_version_after_operation,
+            "1.0.0-beta.1"
+        );
+
+        // Clean update succeeds and activates v1.0.1
+        let success_report = UpdateManager::apply_update_with_rollback(
+            &manifest,
+            payload,
+            "1.0.0-beta.1",
+            &install_dir,
+            true,
+            false,
+        )
+        .expect("clean update apply");
+        assert!(success_report.update_applied);
+        assert!(!success_report.rolled_back_to_previous);
+        assert_eq!(success_report.active_version_after_operation, "1.0.1");
     }
 }

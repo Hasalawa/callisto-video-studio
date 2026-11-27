@@ -30,8 +30,9 @@
 - [x] **60 FPS Real-Time Timeline Evaluation Target**: Verified by `ProductionEngine::run_timeline_benchmark` (`< 50 µs/frame` average across 240-frame multi-track evaluation, well below the `16,666 µs` 60 FPS frame budget).
 - [x] **Bounded Memory Media Probing**: `MediaAsset::from_path` and `extract_waveform_peaks` use bounded header reads (`<= 64 KB`) and `SeekFrom::Start` so multi-gigabyte video files are never loaded into RAM.
 - [x] **Automated Test Suites**:
-  - `cargo test --workspace`: **16 / 16 Rust unit & integration tests passing**.
+  - `cargo test --workspace`: **24 / 24 Rust unit, integration & final acceptance tests passing** (`21` in `callisto-core`, `2` in `callisto-db`, `1` in `callisto-video-studio`).
   - `npm test`: **14 / 14 Vitest + React Testing Library component & workflow tests passing**.
+  - `npm run build`: **TypeScript (`tsc`) and Vite production bundle build cleanly with zero errors**.
 
 ---
 
