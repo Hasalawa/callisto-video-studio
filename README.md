@@ -34,36 +34,9 @@ Unlike prototype web wrappers, all rational frame-timing calculations (`i64` fra
 
 ## 🖥️ Workstation UI Layout Blueprint
 
-```text
-+----------------------------------------------------------------------------------------------------+
-| [C] CALLISTO VIDEO STUDIO   File  Edit  View  Timeline  Effects  AI  Window  Help   [Web/Desktop]  |
-+----------------------------------------------------------------------------------------------------+
-| [Select V] [Split C] [Trim T] [Crop K] [Text X] [Shape S] | [Undo] [Redo] | [Snap] [Nest] [AI] [Export] |
-+---------------------------+--------------------------------------------+---------------------------+
-| 📁 MEDIA LIBRARY          | 🎥 PROGRAM / SOURCE MONITOR                | 🎛️ INSPECTOR PANEL        |
-| +-----------------------+ | +----------------------------------------+ | [Trans][Color][FX][VFX]   |
-| | [All][Video][Audio]   | | | ● PAUSED · Frame 120      [Scopes][1/1]| | [Audio][Text/GFX]         |
-| | [B-Roll][VFX][+Bin]   | | |                                        | | ------------------------- |
-| +-----------------------+ | |     +----------------------------+     | | Position X/Y   [  0,  0 ] |
-| | 🎞️ Reel_1080p.mp4     | | |     |   4K / 1080p COMPOSITOR    |     | | Scale X/Y      [ 100%   ] |
-| |    1920x1080 · 30 FPS | | |     |   + Layer Masks & Chroma   |     | | Blend Mode     [ Screen ] |
-| |    [Proxy: Ready]     | | |     |   + Lower Third Titles     |     | | Lift/Gamma/Gain Wheels    |
-| | 🎵 Score_48kHz.wav    | | |     +----------------------------+     | | Chroma Key     [ #00FF00] |
-| |    |||||l||ll||||||   | | |                          [LUMA PARADE] | | Speed Ramp     [ 2.00x  ] |
-| +-----------------------+ | +----------------------------------------+ | Motion Tracker [ +Track ] |
-| [Import] [Gen Samples]    | 00:00:04:00 / 00:00:20:00   [|<][<][▶][>][>|]  | 3-Band Audio EQ & Meter   |
-+---------------------------+--------------------------------------------+---------------------------+
-| ⏱️ MULTI-TRACK TIMELINE   [Main Sequence] [VFX Pre-Comp]    00:00:00:00    00:00:04:00   00:00:08:00|
-|------------------------------------------------------------------------|---------------------------|
-| [T1] Text / Titles    [🔒][👁️] |  [🟪 Opening Broadcast Lower Third ]   |  [🟪 Subtitle: Welcome...] |
-| [V2] Video 2 Overlay  [🔒][👁️] |                [🟦 PiP Cutaway (Screen) · Mask + Chroma Key     ] |
-| [V1] Video 1 Primary  [🔒][👁️] |  [🟦 Hero Shot A (FadeIn) ◆---◆ ] [🟦 Hero Shot B (Speed Ramp)  ] |
-| [A1] Audio 1 Dialogue [🔒][🔇][S]| [🟩 Dialogue 48kHz |||l||ll|||l|||||l||ll||| (AI Denoise + EQ)] |
-| [A2] Audio 2 Score    [🔒][🔇][S]| [🟩 Ambient Score  ||l|l|l|l|l|l|l|l|l|l|l|l (FadeIn/FadeOut) ] |
-+----------------------------------------------------------------------------------------------------+
-| 🟢 Ready · 1920×1080 @ 30 FPS (Rec.709) · Autosave: Active · Cache: Verified · 6/6 Security Passed |
-+----------------------------------------------------------------------------------------------------+
-```
+<div align="center">
+  <img src="./docs/assets/workstation-ui-blueprint.svg" alt="Callisto Video Studio — 4K Dark NLE Workstation Interface Blueprint" width="100%" />
+</div>
 
 ---
 
