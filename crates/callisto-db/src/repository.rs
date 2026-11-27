@@ -869,4 +869,22 @@ impl CallistoDatabase {
         }
         Ok(list)
     }
+
+    /// Transitions any interrupted export jobs (stuck in `Running` or `RenderingFrames` from a previous abrupt termination)
+    /// to `Failed` with an explanatory recovery message on startup.
+    pub fn recover_interrupted_export_jobs(&self) -> DbResult<usize> {
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+        let now = Utc::now().to_rfc3339();
+        let affected = conn.execute(
+            r#"
+            UPDATE export_jobs
+            SET status = 'Failed',
+                error_message = 'Export interrupted by unexpected application shutdown (recovered on startup)',
+                completed_at = ?1
+            WHERE status IN ('Running', 'CompilingGraph', 'RenderingFrames', 'MixingAudio', 'EncodingContainer', 'ValidatingOutput')
+            "#,
+            params![now],
+        )?;
+        Ok(affected)
+    }
 }

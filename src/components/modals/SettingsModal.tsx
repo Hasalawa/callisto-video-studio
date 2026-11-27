@@ -300,6 +300,11 @@ export const SettingsModal: React.FC = () => {
                 <div className="col-span-2 text-callisto-muted">
                   Installers: {readinessReport.installer_targets.join(' · ')}
                 </div>
+                {readinessReport.code_signing_status_detail && (
+                  <div className="col-span-2 text-amber-300/90">
+                    Code Signing: {readinessReport.code_signing_status_detail}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-between pt-1">

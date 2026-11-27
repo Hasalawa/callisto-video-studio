@@ -674,6 +674,7 @@ export interface ProductionReadinessReport {
   benchmark: PerformanceBenchmarkReport;
   installer_targets: string[];
   code_signing_configured: boolean;
+  code_signing_status_detail?: string;
 }
 
 /**

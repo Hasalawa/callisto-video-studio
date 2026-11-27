@@ -70,6 +70,21 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].codec, "H.264");
 
+        // Verify interrupted export job startup recovery
+        db.update_export_job_status("job-001", "Running", 42.0, None, None)
+            .expect("set running");
+        let recovered_jobs = db
+            .recover_interrupted_export_jobs()
+            .expect("recover interrupted jobs");
+        assert_eq!(recovered_jobs, 1);
+        let jobs_after_recovery = db.list_export_jobs("proj-001").unwrap();
+        assert_eq!(jobs_after_recovery[0].status, "Failed");
+        assert!(jobs_after_recovery[0]
+            .error_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("recovered on startup"));
+
         // Verify Phase 2 Cache Registry & Cleanup
         db.record_cache_entry("thumb-1", "Thumbnail", "hash-1", "D:/cache/thumb1.png", 12400)
             .expect("record thumb");
