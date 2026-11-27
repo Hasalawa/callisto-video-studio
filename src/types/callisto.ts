@@ -587,6 +587,7 @@ export interface SceneCutBoundary {
   frame: number;
   confidence: number;
   reason: string;
+  thumbnail_timecode?: string;
 }
 
 export interface HighlightSuggestion {
@@ -597,6 +598,43 @@ export interface HighlightSuggestion {
   duration_frames: number;
   score: number;
   summary: string;
+}
+
+export interface SubtitleSegment {
+  id: string;
+  start_frame: number;
+  duration_frames: number;
+  text: string;
+  original_text?: string | null;
+  language: string;
+  confidence: number;
+}
+
+export type AudioClassificationKind =
+  | 'Dialogue'
+  | 'Music'
+  | 'Silence'
+  | 'AmbientNoise'
+  | 'MixedBroadcast';
+
+export interface AudioClassificationReport {
+  clip_id: string;
+  clip_name: string;
+  classification: AudioClassificationKind;
+  confidence: number;
+  average_rms: number;
+  recommended_action: string;
+}
+
+export interface AiEditingRecommendation {
+  id: string;
+  category: 'Highlight' | 'ShortFormCut' | 'SubtitleImprovement' | 'SceneOrganization';
+  title: string;
+  rationale: string;
+  target_clip_id: string | null;
+  suggested_start_frame: number;
+  suggested_duration_frames: number;
+  confidence: number;
 }
 
 export interface SignedUpdateManifest {

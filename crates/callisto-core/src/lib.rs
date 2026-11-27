@@ -14,8 +14,11 @@ pub mod time;
 pub mod timeline;
 
 pub use ai::{
-    AiAdapterConfig, AiEngine, AiProviderKind, HighlightSuggestion, SceneCutBoundary,
-    SilenceInterval, SubtitleSegment,
+    AiAdapterConfig, AiEditingAssistant, AiEditingRecommendation, AiEngine, AiProvider,
+    AiProviderKind, AudioClassificationKind, AudioClassificationReport, AudioIntelligenceService,
+    BackgroundRemovalService, HighlightSuggestion, LocalAiProvider, RemoteAiProvider,
+    SceneCutBoundary, SilenceDetectionService, SilenceInterval, SpeechRecognitionService,
+    SubtitleSegment, SubtitleTranslationService,
 };
 pub use command::{CommandHistory, TimelineCommand};
 pub use editing_subsystems::{
@@ -1654,5 +1657,167 @@ mod tests {
         assert!(project
             .link_nested_sequence_clip(&seq_b_id, &seq_b_track_id, &seq_a_id, 0)
             .is_err());
+    }
+
+    #[test]
+    fn test_phase7_complete_provider_switching_privacy_consent_srt_vtt_translation_silence_removal_cancellation_and_assistant() {
+        use std::sync::atomic::AtomicBool;
+        let dir = tempdir().expect("tempdir");
+        let proj_path = dir.path().join("Phase7_AI_Master.cvsproj");
+
+        let mut project =
+            ProjectDocument::new("Phase 7 Complete AI Suite", ProjectSettings::default()).unwrap();
+        let video_clip = Clip::new("Keynote_4K_LongForm.mp4", None, 0, 900, None).unwrap();
+        let video_clip_id = video_clip.id.clone();
+        let audio_clip = Clip::new("Speaker_Dialogue_Master.wav", None, 0, 900, None).unwrap();
+        project.active_sequence_mut().tracks[2].clips.push(video_clip);
+        project.active_sequence_mut().tracks[3].clips.push(audio_clip);
+
+        // 1. Privacy Controls & Provider Switching (LocalAiProvider vs RemoteAiProvider)
+        let local_provider = LocalAiProvider;
+        assert!(!local_provider.requires_network());
+        assert!(local_provider.validate_readiness().is_ok());
+
+        // Remote provider without explicit user consent MUST be blocked
+        let unconsented_remote = RemoteAiProvider::new(AiAdapterConfig {
+            provider: AiProviderKind::ExternalWhisperCompatible,
+            endpoint_url: Some("https://api.example.com/v1/audio".to_string()),
+            model_name: "whisper-large-v3".to_string(),
+            prefer_local_offline: false,
+            user_consent_for_cloud_upload: false,
+            api_key: Some("sk-secret-key-123456".to_string()),
+            fallback_to_local_on_failure: false,
+        });
+        assert!(unconsented_remote.validate_readiness().is_err());
+        assert_eq!(
+            unconsented_remote.config.masked_api_key().as_deref(),
+            Some("sk-s...****")
+        );
+
+        // Remote provider with non-HTTPS endpoint MUST be blocked
+        let insecure_http_remote = RemoteAiProvider::new(AiAdapterConfig {
+            endpoint_url: Some("http://api.example.com/v1/audio".to_string()),
+            user_consent_for_cloud_upload: true,
+            ..unconsented_remote.config.clone()
+        });
+        assert!(insecure_http_remote.validate_readiness().is_err());
+
+        // Consented HTTPS remote provider passes validation and transcribes/translates
+        let consented_remote = RemoteAiProvider::new(AiAdapterConfig {
+            user_consent_for_cloud_upload: true,
+            ..unconsented_remote.config
+        });
+        assert!(consented_remote.validate_readiness().is_ok());
+
+        // 2. SpeechRecognitionService: Generate subtitles, Export SRT & WebVTT, Import SRT & WebVTT
+        let subs = SpeechRecognitionService::generate_subtitles_with_provider(
+            &mut project,
+            "en",
+            &consented_remote,
+        )
+        .expect("generate subtitles");
+        assert!(!subs.is_empty());
+        assert_eq!(
+            subs[0].original_text.as_deref(),
+            Some("Welcome to Callisto Video Studio.")
+        );
+
+        let srt_payload = SpeechRecognitionService::export_srt(&subs, FrameRate::FPS_30);
+        assert!(srt_payload.contains("00:00:00,000 --> 00:00:03,000"));
+        assert!(srt_payload.contains("Welcome to Callisto Video Studio."));
+
+        let vtt_payload = SpeechRecognitionService::export_vtt(&subs, FrameRate::FPS_30);
+        assert!(vtt_payload.starts_with("WEBVTT"));
+        assert!(vtt_payload.contains("00:00:00.000 --> 00:00:03.000"));
+
+        let imported_srt =
+            SpeechRecognitionService::import_srt_or_vtt(&srt_payload, FrameRate::FPS_30, "en")
+                .expect("import SRT");
+        assert_eq!(imported_srt.len(), subs.len());
+        assert_eq!(imported_srt[0].start_frame, 0);
+        assert_eq!(imported_srt[0].duration_frames, 90);
+
+        let imported_vtt =
+            SpeechRecognitionService::import_srt_or_vtt(&vtt_payload, FrameRate::FPS_30, "en")
+                .expect("import VTT");
+        assert_eq!(imported_vtt.len(), subs.len());
+
+        // 3. SubtitleTranslationService: Provider-independent translation preserving original_text
+        let translated_es =
+            SubtitleTranslationService::translate_segments(&subs, "es", &local_provider)
+                .expect("translate to Spanish");
+        assert_eq!(
+            translated_es[0].text,
+            "Bienvenido a Callisto Video Studio."
+        );
+        assert_eq!(
+            translated_es[0].original_text.as_deref(),
+            Some("Welcome to Callisto Video Studio.")
+        );
+
+        // 4. SilenceDetectionService: Require explicit user confirmation before removing silence
+        let silences = AiEngine::detect_silence_intervals(&project, 0.15, 10);
+        assert!(!silences.is_empty());
+        // Unconfirmed removal must return an error and leave audio track untouched
+        assert!(SilenceDetectionService::apply_confirmed_silence_removal(
+            &mut project,
+            &silences,
+            false
+        )
+        .is_err());
+        assert_eq!(project.active_sequence().tracks[3].clips.len(), 1);
+
+        // Confirmed removal splits around the silent interval non-destructively
+        let removed_count = SilenceDetectionService::apply_confirmed_silence_removal(
+            &mut project,
+            &silences,
+            true,
+        )
+        .expect("confirmed silence removal");
+        assert_eq!(removed_count, 1);
+        assert_eq!(project.active_sequence().tracks[3].clips.len(), 2);
+
+        // 5. BackgroundRemovalService: Progress reporting + Cancellation support
+        let cancel_flag = AtomicBool::new(false);
+        let mut last_pct = 0.0;
+        let cache_key = BackgroundRemovalService::process_with_progress(
+            &mut project,
+            &video_clip_id,
+            &cancel_flag,
+            |pct, _stage| {
+                assert!(pct >= last_pct);
+                last_pct = pct;
+            },
+        )
+        .expect("bg removal with progress");
+        assert_eq!(last_pct, 100.0);
+        assert!(cache_key.contains(&video_clip_id));
+
+        let cancelled_flag = AtomicBool::new(true);
+        assert!(BackgroundRemovalService::process_with_progress(
+            &mut project,
+            &video_clip_id,
+            &cancelled_flag,
+            |_, _| {},
+        )
+        .is_err());
+
+        // 6. AudioIntelligenceService & AiEditingAssistant: Classification + Non-destructive recommendations
+        let audio_classes = AudioIntelligenceService::classify_sequence_audio(&project);
+        assert!(!audio_classes.is_empty());
+        assert!(audio_classes
+            .iter()
+            .any(|c| c.classification == AudioClassificationKind::Dialogue));
+
+        let recs = AiEditingAssistant::generate_recommendations(&project);
+        assert!(recs.iter().any(|r| r.category == "ShortFormCut"));
+        assert!(recs.iter().any(|r| r.category == "SceneOrganization"));
+        assert!(recs.iter().any(|r| r.category == "Highlight"));
+
+        // 7. AI Result Persistence across Save & Load
+        ProjectService::save_project_to_file(&mut project, &proj_path).unwrap();
+        let reopened = ProjectService::load_project_from_file(&proj_path).unwrap();
+        let persisted_subs = SpeechRecognitionService::extract_sequence_subtitles(&reopened);
+        assert_eq!(persisted_subs.len(), subs.len());
     }
 }

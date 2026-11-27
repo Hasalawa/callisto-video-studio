@@ -658,6 +658,35 @@ describe('Callisto Video Studio — Phase 1-3 Verification Suite', () => {
     const highlights = await useProjectStore.getState().runAiHighlightSuggestions();
     expect(highlights.length).toBeGreaterThanOrEqual(1);
 
+    // 8. Verify Phase 7 SRT/VTT subtitle export & import, audio classification, recommendations, and user-confirmed silence removal
+    const srtText = useProjectStore.getState().exportSequenceSubtitles('srt');
+    expect(srtText).toContain('-->');
+    const vttText = useProjectStore.getState().exportSequenceSubtitles('vtt');
+    expect(vttText).toContain('WEBVTT');
+
+    const importedCues = useProjectStore
+      .getState()
+      .importSequenceSubtitles(
+        '1\n00:00:01,000 --> 00:00:03,000\nImported Broadcast Caption\n\n',
+        'en'
+      );
+    expect(importedCues).toBe(1);
+
+    const audioClasses = useProjectStore.getState().classifySequenceAudio();
+    expect(audioClasses.length).toBeGreaterThanOrEqual(1);
+
+    const aiRecs = useProjectStore.getState().generateAiEditingRecommendations();
+    expect(aiRecs.some((r) => r.category === 'ShortFormCut')).toBe(true);
+
+    // Unconfirmed silence removal must not modify clips
+    expect(
+      useProjectStore.getState().applyConfirmedSilenceRemoval(silences, false)
+    ).toBe(0);
+    // Confirmed silence removal splits and removes the silent interval
+    expect(
+      useProjectStore.getState().applyConfirmedSilenceRemoval(silences, true)
+    ).toBeGreaterThanOrEqual(1);
+
     useWorkspaceStore.getState().setAiModalOpen(true);
     await waitFor(() => {
       expect(

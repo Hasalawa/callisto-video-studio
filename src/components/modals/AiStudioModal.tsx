@@ -29,16 +29,28 @@ export const AiStudioModal: React.FC = () => {
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
   const runAiAutoSubtitles = useProjectStore((s) => s.runAiAutoSubtitles);
   const runAiSubtitleTranslation = useProjectStore((s) => s.runAiSubtitleTranslation);
+  const exportSequenceSubtitles = useProjectStore((s) => s.exportSequenceSubtitles);
+  const importSequenceSubtitles = useProjectStore((s) => s.importSequenceSubtitles);
   const runAiSilenceDetection = useProjectStore((s) => s.runAiSilenceDetection);
+  const applyConfirmedSilenceRemoval = useProjectStore(
+    (s) => s.applyConfirmedSilenceRemoval
+  );
   const runAiSceneDetection = useProjectStore((s) => s.runAiSceneDetection);
   const runAiBackgroundRemoval = useProjectStore((s) => s.runAiBackgroundRemoval);
   const runAiNoiseReduction = useProjectStore((s) => s.runAiNoiseReduction);
+  const classifySequenceAudio = useProjectStore((s) => s.classifySequenceAudio);
+  const generateAiEditingRecommendations = useProjectStore(
+    (s) => s.generateAiEditingRecommendations
+  );
   const runAiTextToSpeech = useProjectStore((s) => s.runAiTextToSpeech);
   const runAiHighlightSuggestions = useProjectStore((s) => s.runAiHighlightSuggestions);
 
   const [providerMode, setProviderMode] = useState<'LocalOfflineEngine' | 'ExternalAdapter'>(
     'LocalOfflineEngine'
   );
+  const [cloudUploadConsent, setCloudUploadConsent] = useState(false);
+  const [subtitlePreviewText, setSubtitlePreviewText] = useState('');
+  const [silenceRemoveConfirmed, setSilenceRemoveConfirmed] = useState(false);
   const [subtitleLang, setSubtitleLang] = useState('en');
   const [translateLang, setTranslateLang] = useState('es');
   const [ttsScript, setTtsScript] = useState(
@@ -48,6 +60,9 @@ export const AiStudioModal: React.FC = () => {
   const [silenceIntervals, setSilenceIntervals] = useState<SilenceInterval[]>([]);
   const [sceneCuts, setSceneCuts] = useState<SceneCutBoundary[]>([]);
   const [highlights, setHighlights] = useState<HighlightSuggestion[]>([]);
+
+  const audioClassifications = classifySequenceAudio();
+  const aiRecommendations = generateAiEditingRecommendations();
 
   useEffect(() => {
     if (aiModalOpen) {
@@ -121,6 +136,24 @@ export const AiStudioModal: React.FC = () => {
             </select>
           </div>
 
+          {providerMode === 'ExternalAdapter' && (
+            <div className="p-2.5 rounded bg-amber-500/10 border border-amber-500/40 flex items-center justify-between text-[11px]">
+              <span className="text-amber-200">
+                Privacy Control: External AI providers transmit audio/text over HTTPS. Explicit opt-in consent is required before any data leaves this device.
+              </span>
+              <label className="flex items-center space-x-1.5 text-amber-300 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  aria-label="Consent to External Cloud Processing"
+                  checked={cloudUploadConsent}
+                  onChange={(e) => setCloudUploadConsent(e.target.checked)}
+                  className="accent-amber-400"
+                />
+                <span>Allow Data Transmission</span>
+              </label>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {/* 1. Speech-to-Text Auto Subtitles & Translation */}
             <div className="p-4 rounded bg-callisto-surface border border-callisto-border space-y-3">
@@ -171,6 +204,51 @@ export const AiStudioModal: React.FC = () => {
                 >
                   Translate Subtitles
                 </button>
+              </div>
+
+              {/* SRT / WebVTT Export & Import */}
+              <div className="pt-2 border-t border-callisto-border space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-callisto-muted font-semibold uppercase">
+                    SRT / WebVTT Subtitle Interchange
+                  </span>
+                  <div className="flex items-center space-x-1">
+                    <button
+                      type="button"
+                      onClick={() => setSubtitlePreviewText(exportSequenceSubtitles('srt'))}
+                      className="px-2 py-0.5 rounded bg-callisto-elevated hover:bg-violet-600 text-[10px] text-white"
+                    >
+                      Export SRT
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubtitlePreviewText(exportSequenceSubtitles('vtt'))}
+                      className="px-2 py-0.5 rounded bg-callisto-elevated hover:bg-violet-600 text-[10px] text-white"
+                    >
+                      Export VTT
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (subtitlePreviewText.trim()) {
+                          importSequenceSubtitles(subtitlePreviewText, subtitleLang);
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded bg-emerald-600/40 hover:bg-emerald-600 text-[10px] text-white"
+                    >
+                      Import SRT/VTT
+                    </button>
+                  </div>
+                </div>
+                {subtitlePreviewText && (
+                  <textarea
+                    aria-label="SRT or VTT Subtitle Payload"
+                    rows={3}
+                    value={subtitlePreviewText}
+                    onChange={(e) => setSubtitlePreviewText(e.target.value)}
+                    className="w-full bg-callisto-bg border border-callisto-border rounded p-1.5 font-mono text-[10px] text-slate-200"
+                  />
+                )}
               </div>
             </div>
 
@@ -266,16 +344,51 @@ export const AiStudioModal: React.FC = () => {
 
               {/* Detected Silence & Scene Results */}
               {silenceIntervals.length > 0 && (
-                <div className="p-2 rounded bg-callisto-bg border border-callisto-border space-y-1 font-mono text-[10px]">
-                  <p className="text-amber-300 font-semibold">
-                    Detected Silence Intervals ({silenceIntervals.length}):
-                  </p>
+                <div className="p-2 rounded bg-callisto-bg border border-callisto-border space-y-1.5 font-mono text-[10px]">
+                  <div className="flex items-center justify-between">
+                    <p className="text-amber-300 font-semibold">
+                      Detected Silence Intervals ({silenceIntervals.length}):
+                    </p>
+                    <label className="flex items-center space-x-1 text-amber-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={silenceRemoveConfirmed}
+                        onChange={(e) => setSilenceRemoveConfirmed(e.target.checked)}
+                        className="accent-amber-400"
+                      />
+                      <span>Confirm Cut</span>
+                    </label>
+                  </div>
                   {silenceIntervals.map((si, idx) => (
                     <div key={idx} className="flex justify-between text-callisto-muted">
                       <span>
                         {si.start_frame}f .. {si.end_frame}f ({si.duration_frames}f)
                       </span>
                       <span>Amp: {si.average_amplitude.toFixed(3)}</span>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={!silenceRemoveConfirmed}
+                    onClick={() =>
+                      applyConfirmedSilenceRemoval(silenceIntervals, silenceRemoveConfirmed)
+                    }
+                    className="w-full py-1 rounded bg-amber-600/30 hover:bg-amber-600 text-amber-200 hover:text-white disabled:opacity-40"
+                  >
+                    Remove Confirmed Silence Intervals (Reversible)
+                  </button>
+                </div>
+              )}
+
+              {audioClassifications.length > 0 && (
+                <div className="p-2 rounded bg-callisto-bg border border-callisto-border space-y-1 text-[10px]">
+                  <p className="text-emerald-300 font-semibold">
+                    Audio Intelligence Classification ({audioClassifications.length} clips):
+                  </p>
+                  {audioClassifications.slice(0, 2).map((ac) => (
+                    <div key={ac.clip_id} className="flex justify-between text-callisto-muted">
+                      <span className="truncate">{ac.clip_name}</span>
+                      <span className="font-mono text-emerald-300">{ac.classification}</span>
                     </div>
                   ))}
                 </div>
@@ -337,6 +450,30 @@ export const AiStudioModal: React.FC = () => {
                         Jump
                       </button>
                     </div>
+                  </div>
+                ))}
+
+                {aiRecommendations.map((rec) => (
+                  <div
+                    key={rec.id}
+                    className="p-2 rounded bg-callisto-bg border border-violet-500/30 flex items-center justify-between text-[10px]"
+                  >
+                    <div className="min-w-0 pr-2">
+                      <p className="font-semibold text-violet-300 truncate">
+                        [{rec.category}] {rec.title}
+                      </p>
+                      <p className="text-callisto-muted truncate">{rec.rationale}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlayheadFrame(rec.suggested_start_frame);
+                        setAiModalOpen(false);
+                      }}
+                      className="px-2 py-0.5 rounded bg-violet-600 text-white shrink-0"
+                    >
+                      Review
+                    </button>
                   </div>
                 ))}
               </div>
