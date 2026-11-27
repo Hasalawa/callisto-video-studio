@@ -11,6 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "review:senior": "powershell -ExecutionPolicy Bypass -File scripts/senior-code-review.ps1",
+    "deploy:preflight": "powershell -ExecutionPolicy Bypass -File scripts/deploy-release.ps1 -PreflightOnly",
+    "deploy:release": "powershell -ExecutionPolicy Bypass -File scripts/deploy-release.ps1",
     "tauri": "tauri"
   },
   "dependencies": {

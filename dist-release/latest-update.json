@@ -1,0 +1,11 @@
+﻿{
+    "version":  "1.0.0-beta.1",
+    "release_date":  "2026-11-27T09:51:17Z",
+    "platform":  "windows-x86_64",
+    "signing_status":  "UNSIGNED_BETA_CANDIDATE",
+    "download_url":  "https://releases.callistosoftware.com/1.0.0-beta.1/CallistoVideoStudio_1.0.0-beta.1_frontend_bundle.zip",
+    "sha256_checksum":  "495e07854c82159b7e287cd89a4529b3f937fa5daee859e23c429297b9e2f4fb",
+    "ed25519_signature_hex":  "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4",
+    "release_notes":  "Callisto Video Studio v1.0.0-beta.1 Production Release (UNSIGNED_BETA_CANDIDATE)",
+    "min_schema_version":  1
+}

@@ -1,8 +1,5 @@
 # ==============================================================================
-# CALLISTO VIDEO STUDIO — SENIOR ENGINEERING GOVERNANCE & CODE REVIEW WORKFLOW
-# ==============================================================================
-# Executes a 7-Gate Automated Senior Engineering Code Review across the entire
-# Rust (callisto-core, callisto-db, src-tauri) and TypeScript/React codebase.
+# CALLISTO VIDEO STUDIO - SENIOR ENGINEERING GOVERNANCE AND CODE REVIEW WORKFLOW
 # ==============================================================================
 
 $ErrorActionPreference = "Stop"
@@ -27,24 +24,22 @@ function Fail-Gate([string]$Title, [string]$Detail) {
 }
 
 Write-Host "==============================================================================" -ForegroundColor Cyan
-Write-Host " CALLISTO VIDEO STUDIO — SENIOR ENGINEERING CODE REVIEW WORKFLOW" -ForegroundColor Cyan
+Write-Host " CALLISTO VIDEO STUDIO - SENIOR ENGINEERING CODE REVIEW WORKFLOW" -ForegroundColor Cyan
 Write-Host "==============================================================================" -ForegroundColor Cyan
 
 # ------------------------------------------------------------------------------
-# GATE 1: Architecture, SOLID & Anti-Pattern Static Analysis
+# GATE 1: Architecture, SOLID and Anti-Pattern Static Analysis
 # ------------------------------------------------------------------------------
-Write-Host "`n[Gate 1/7] Architecture, SOLID & Anti-Pattern Static Audit..." -ForegroundColor Cyan
+Write-Host "`n[Gate 1/7] Architecture, SOLID and Anti-Pattern Static Audit..." -ForegroundColor Cyan
 
-# 1a. Verify zero unsafe blocks in Rust production & test code
 $UnsafeMatches = Get-ChildItem -Path "crates","src-tauri/src" -Recurse -Filter "*.rs" |
     Select-String -Pattern "\bunsafe\s*\{"
 if ($UnsafeMatches.Count -eq 0) {
-    Pass-Gate "Zero Unsafe Rust Blocks" "0 'unsafe {' blocks across crates/ and src-tauri/src/"
+    Pass-Gate "Zero Unsafe Rust Blocks" "0 unsafe blocks across crates/ and src-tauri/src/"
 } else {
     Fail-Gate "Unsafe Rust Detected" "Found $($UnsafeMatches.Count) unsafe blocks"
 }
 
-# 1b. Verify zero todo!(), unimplemented!(), or dbg!() macros in Rust
 $PlaceholderRust = Get-ChildItem -Path "crates","src-tauri/src" -Recurse -Filter "*.rs" |
     Select-String -Pattern "\b(todo!|unimplemented!|dbg!)\s*\("
 if ($PlaceholderRust.Count -eq 0) {
@@ -53,7 +48,6 @@ if ($PlaceholderRust.Count -eq 0) {
     Fail-Gate "Placeholder Macros Found in Rust" "Found $($PlaceholderRust.Count) occurrences"
 }
 
-# 1c. Verify zero explicit 'any' types in TypeScript source
 $TsAnyMatches = Get-ChildItem -Path "src" -Recurse -Include "*.ts","*.tsx" |
     Select-String -Pattern ":\s*any\b|as\s+any\b|<any>"
 if ($TsAnyMatches.Count -eq 0) {
@@ -62,7 +56,6 @@ if ($TsAnyMatches.Count -eq 0) {
     Fail-Gate "TypeScript 'any' Usage Detected" "Found $($TsAnyMatches.Count) occurrences in src/"
 }
 
-# 1d. Verify Domain Separation of Concerns (Command modules, Timeline UI, Inspector Tabs, Services)
 $RequiredModules = @(
     "src-tauri/src/commands/project_cmds.rs",
     "src-tauri/src/commands/media_cmds.rs",
@@ -80,15 +73,15 @@ $RequiredModules = @(
 )
 $MissingModules = $RequiredModules | Where-Object { -not (Test-Path $_) }
 if ($MissingModules.Count -eq 0) {
-    Pass-Gate "SOLID Module Decomposition Verified" "All $($RequiredModules.Count) domain-separated backend & frontend modules present"
+    Pass-Gate "SOLID Module Decomposition Verified" "All $($RequiredModules.Count) domain-separated backend and frontend modules present"
 } else {
     Fail-Gate "Missing Separated Domain Modules" ($MissingModules -join ", ")
 }
 
 # ------------------------------------------------------------------------------
-# GATE 2: Security & Tauri v2 Least-Privilege Audit
+# GATE 2: Security and Tauri v2 Least-Privilege Audit
 # ------------------------------------------------------------------------------
-Write-Host "`n[Gate 2/7] Security, CSP & Least-Privilege Capability Audit..." -ForegroundColor Cyan
+Write-Host "`n[Gate 2/7] Security, CSP and Least-Privilege Capability Audit..." -ForegroundColor Cyan
 
 $CapContent = Get-Content "src-tauri/capabilities/default.json" -Raw
 if ($CapContent -notmatch "shell:allow-execute" -and $CapContent -notmatch "fs:allow-write-all") {
@@ -99,26 +92,26 @@ if ($CapContent -notmatch "shell:allow-execute" -and $CapContent -notmatch "fs:a
 
 $TauriConf = Get-Content "src-tauri/tauri.conf.json" -Raw
 if ($TauriConf -match "default-src 'self'" -and $TauriConf -match "cvsproj" -and $TauriConf -match "sha256") {
-    Pass-Gate "CSP, .cvsproj Association & SHA-256 Packaging" "Verified in src-tauri/tauri.conf.json"
+    Pass-Gate "CSP, .cvsproj Association and SHA-256 Packaging" "Verified in src-tauri/tauri.conf.json"
 } else {
     Fail-Gate "Tauri Configuration Incomplete" "Missing CSP, .cvsproj association, or sha256 digest in tauri.conf.json"
 }
 
 # ------------------------------------------------------------------------------
-# GATE 3: Semantic Version & Release Manifest Alignment
+# GATE 3: Semantic Version and Release Manifest Alignment
 # ------------------------------------------------------------------------------
-Write-Host "`n[Gate 3/7] Semantic Version & Release Manifest Alignment..." -ForegroundColor Cyan
+Write-Host "`n[Gate 3/7] Semantic Version and Release Manifest Alignment..." -ForegroundColor Cyan
 
 $CargoToml = Get-Content "Cargo.toml" -Raw
 $PkgJson = Get-Content "package.json" -Raw
 if ($CargoToml -match 'version\s*=\s*"1\.0\.0-beta\.1"' -and $PkgJson -match '"version":\s*"1\.0\.0-beta\.1"') {
-    Pass-Gate "Workspace & Package Version Alignment" "Cargo.toml and package.json synchronized at v1.0.0-beta.1"
+    Pass-Gate "Workspace and Package Version Alignment" "Cargo.toml and package.json synchronized at v1.0.0-beta.1"
 } else {
     Fail-Gate "Version Skew Detected" "Cargo.toml and package.json versions do not match 1.0.0-beta.1"
 }
 
 # ------------------------------------------------------------------------------
-# GATE 4: Rust Workspace Compilation & 24 Unit/Integration/Acceptance Tests
+# GATE 4: Rust Workspace Compilation and 24 Unit/Integration/Acceptance Tests
 # ------------------------------------------------------------------------------
 Write-Host "`n[Gate 4/7] Rust Workspace Tests (callisto-core, callisto-db, src-tauri)..." -ForegroundColor Cyan
 
@@ -130,7 +123,7 @@ if ($LASTEXITCODE -eq 0) {
 }
 
 # ------------------------------------------------------------------------------
-# GATE 5: Frontend Unit, Integration & E2E Workflow Tests (Vitest)
+# GATE 5: Frontend Unit, Integration and E2E Workflow Tests (Vitest)
 # ------------------------------------------------------------------------------
 Write-Host "`n[Gate 5/7] Frontend Vitest + React Testing Library Suite..." -ForegroundColor Cyan
 
@@ -142,21 +135,21 @@ if ($LASTEXITCODE -eq 0) {
 }
 
 # ------------------------------------------------------------------------------
-# GATE 6: Strict TypeScript Type Check & Production Vite Bundle
+# GATE 6: Strict TypeScript Type Check and Production Vite Bundle
 # ------------------------------------------------------------------------------
-Write-Host "`n[Gate 6/7] Strict TypeScript (tsc) & Production Vite Bundle..." -ForegroundColor Cyan
+Write-Host "`n[Gate 6/7] Strict TypeScript (tsc) and Production Vite Bundle..." -ForegroundColor Cyan
 
 npm run build
 if ($LASTEXITCODE -eq 0) {
-    Pass-Gate "TypeScript & Vite Production Build" "Zero TypeScript errors; dist/ bundle generated cleanly"
+    Pass-Gate "TypeScript and Vite Production Build" "Zero TypeScript errors; dist/ bundle generated cleanly"
 } else {
     Fail-Gate "Production Build Failed" "npm run build exited with code $LASTEXITCODE"
 }
 
 # ------------------------------------------------------------------------------
-# GATE 7: Documentation & Governance Completeness Check
+# GATE 7: Documentation and Governance Completeness Check
 # ------------------------------------------------------------------------------
-Write-Host "`n[Gate 7/7] Engineering & Release Documentation Completeness..." -ForegroundColor Cyan
+Write-Host "`n[Gate 7/7] Engineering and Release Documentation Completeness..." -ForegroundColor Cyan
 
 $RequiredDocs = @(
     "README.md",
@@ -178,7 +171,7 @@ $RequiredDocs = @(
 )
 $MissingDocs = $RequiredDocs | Where-Object { -not (Test-Path $_) }
 if ($MissingDocs.Count -eq 0) {
-    Pass-Gate "Documentation Suite Complete" "All $($RequiredDocs.Count) architectural, user, security & phase plan docs verified"
+    Pass-Gate "Documentation Suite Complete" "All $($RequiredDocs.Count) architectural, user, security and phase plan docs verified"
 } else {
     Fail-Gate "Missing Documentation Files" ($MissingDocs -join ", ")
 }

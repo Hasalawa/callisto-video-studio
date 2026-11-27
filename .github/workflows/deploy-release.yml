@@ -1,0 +1,122 @@
+name: Callisto Video Studio — Production Release & Deployment
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      release_channel:
+        description: 'Target release channel (beta or stable)'
+        required: true
+        default: 'beta'
+        type: choice
+        options:
+          - beta
+          - stable
+
+permissions:
+  contents: write
+
+jobs:
+  # ============================================================================
+  # JOB 1: 7-Gate Senior Engineering Code Review & Governance Gate
+  # ============================================================================
+  governance-gate:
+    name: 1. Senior Engineering Governance Gate (7 Gates)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust Stable Toolchain (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Rust Cargo Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Frontend Dependencies
+        run: npm ci
+
+      - name: Execute 7-Gate Senior Code Review
+        shell: pwsh
+        run: ./scripts/senior-code-review.ps1
+
+  # ============================================================================
+  # JOB 2: Build Windows Installers (NSIS .exe & WiX .msi), SHA-256 & Manifest
+  # ============================================================================
+  build-and-package-windows:
+    name: 2. Build Windows x64 Installers & Update Manifest
+    needs: governance-gate
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust Stable Toolchain (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust Cargo Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Production Deployment & Packaging Script
+        shell: pwsh
+        env:
+          CALLISTO_WINDOWS_CERT_THUMBPRINT: ${{ secrets.CALLISTO_WINDOWS_CERT_THUMBPRINT }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          CALLISTO_UPDATE_ED25519_SIG_HEX: ${{ secrets.CALLISTO_UPDATE_ED25519_SIG_HEX }}
+        run: ./scripts/deploy-release.ps1
+
+      - name: Upload Release Artifacts & Update Manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: callisto-video-studio-windows-x64-release
+          path: |
+            dist-release/*
+            RELEASE_CHECKLIST.md
+            CHANGELOG.md
+          retention-days: 30
+
+  # ============================================================================
+  # JOB 3: Publish GitHub Release (Triggered on v*.*.* Git Tags)
+  # ============================================================================
+  publish-github-release:
+    name: 3. Publish GitHub Release & Auto-Update Feed
+    needs: build-and-package-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Built Windows Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: callisto-video-studio-windows-x64-release
+          path: release-assets
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/*
+          prerelease: ${{ contains(github.ref, '-beta') || contains(github.ref, '-rc') }}
+          generate_release_notes: true
