@@ -397,7 +397,7 @@ impl ProductionEngine {
         ];
 
         let all_security_checks_passed = security_checks.iter().all(|c| c.passed);
-        let (_signing_status, signing_detail) = Self::check_code_signing_status();
+        let (signing_status, signing_detail) = Self::check_code_signing_status();
 
         ProductionReadinessReport {
             app_version: CALLISTO_APP_VERSION.to_string(),
@@ -410,7 +410,7 @@ impl ProductionEngine {
                 "Windows NSIS Installer (.exe)".to_string(),
                 "Windows WiX MSI Package (.msi)".to_string(),
             ],
-            code_signing_configured: true,
+            code_signing_configured: signing_status == CodeSigningStatus::CertificateConfigured,
             code_signing_status_detail: signing_detail,
         }
     }

@@ -29,8 +29,13 @@ impl AppState {
         let db_path = base_dir.join("callisto_studio.db");
         let db = CallistoDatabase::open(&db_path)
             .map_err(|e| format!("Failed to initialize SQLite database: {}", e))?;
-        let _ = db.recover_interrupted_export_jobs();
-        let _ = callisto_core::ProductionEngine::recover_interrupted_exports(&projects_dir);
+        if let Err(e) = db.recover_interrupted_export_jobs() {
+            tracing::warn!("Interrupted export job recovery warning: {}", e);
+        }
+        if let Err(e) = callisto_core::ProductionEngine::recover_interrupted_exports(&projects_dir)
+        {
+            tracing::warn!("Orphaned temp export cleanup warning: {}", e);
+        }
 
         Ok(Self {
             db: Arc::new(db),

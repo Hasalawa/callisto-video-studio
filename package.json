@@ -1,7 +1,7 @@
 {
   "name": "callisto-video-studio",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0-beta.1",
   "description": "Callisto Video Studio — Professional Desktop Non-Linear Video Editing Software by Callisto Software Solution",
   "type": "module",
   "scripts": {
