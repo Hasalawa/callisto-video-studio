@@ -13,6 +13,7 @@
     "review:senior": "powershell -ExecutionPolicy Bypass -File scripts/senior-code-review.ps1",
     "deploy:preflight": "powershell -ExecutionPolicy Bypass -File scripts/deploy-release.ps1 -PreflightOnly",
     "deploy:release": "powershell -ExecutionPolicy Bypass -File scripts/deploy-release.ps1",
+    "build:web": "tsc && vite build --base=./",
     "tauri": "tauri"
   },
   "dependencies": {
