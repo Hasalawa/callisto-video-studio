@@ -46,6 +46,16 @@ impl FrameRate {
         ((seconds * self.num as f64) / self.den as f64).round() as i64
     }
 
+    /// Convert frame index to exact wall-clock milliseconds (rounded to nearest integer ms).
+    pub fn frames_to_milliseconds(&self, frames: i64) -> i64 {
+        (self.frames_to_seconds(frames) * 1000.0).round() as i64
+    }
+
+    /// Convert wall-clock milliseconds to nearest integer frame index.
+    pub fn milliseconds_to_frames(&self, ms: i64) -> i64 {
+        self.seconds_to_frames(ms as f64 / 1000.0)
+    }
+
     /// Convert integer frame index to SMPTE timecode "HH:MM:SS:FF".
     pub fn frames_to_timecode(&self, frame_index: i64) -> String {
         let clamped = frame_index.max(0);

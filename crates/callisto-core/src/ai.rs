@@ -671,7 +671,7 @@ impl BackgroundRemovalService {
         ];
         for (pct, label) in stages {
             if cancel_flag.load(Ordering::SeqCst) {
-                return Err(CallistoError::RenderError(
+                return Err(CallistoError::ValidationError(
                     "AI Background Removal cancelled by user".to_string(),
                 ));
             }
