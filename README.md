@@ -324,7 +324,8 @@ npm run deploy:preflight
 | 🛡️ **[SECURITY.md](./SECURITY.md)** | Tauri v2 least-privilege capabilities, path traversal guards, subprocess argument isolation, and signed updates. |
 | ✅ **[RELEASE_CHECKLIST.md](./RELEASE_CHECKLIST.md)** | Production readiness audit checklist, 60 FPS benchmark verification, and Windows installer packaging. |
 | ⚖️ **[LICENSES.md](./LICENSES.md)** | Third-party SBOM inventory and FFmpeg LGPLv2.1 / H.264 / H.265 codec licensing analysis. |
-| 🤝 **[CONTRIBUTING.md](./CONTRIBUTING.md)** | Senior Engineering Governance principles (SOLID, DRY, KISS) and pull request review gates. |
+| 🤝 **[CONTRIBUTING.md](./CONTRIBUTING.md)** | Senior Engineering Governance principles (SOLID, DRY, KISS), Git Flow branching, and PR review gates. |
+| 📜 **[CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)** | Contributor Covenant v2.1 community standards, ethical engineering pledge, and enforcement ladder. |
 | 📝 **[CHANGELOG.md](./CHANGELOG.md)** | Complete semantic versioning history from `v0.1.0` (Phase 1) through `v1.0.0-beta.1` (Phase 8). |
 
 ---
