@@ -1,0 +1,139 @@
+name: Automated PR-to-Issue Linker & Auto-Closer
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, closed]
+
+permissions:
+  issues: write
+  pull-requests: write
+  contents: read
+
+jobs:
+  link-and-auto-close-issue:
+    name: Detect Issue Reference & Auto-Close on PR Merge
+    runs-on: ubuntu-latest
+    steps:
+      - name: Extract Issue Numbers & Manage Issue Lifecycle
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (!pr) return;
+
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
+            // Collect issue numbers from:
+            // 1. PR Body (e.g., "Closes #12", "Fixes #12", "Resolves #12", "Issue #12", "#12")
+            // 2. PR Title (e.g., "fix(timeline): resolve snap bug (#12)")
+            // 3. Branch Name (e.g., "fix/issue-12-snap", "feat/12-color-wheels", "issue-12")
+            const issueSet = new Set();
+
+            const textSources = [pr.title || '', pr.body || ''].join('\n');
+            const keywordRegex = /(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|issue|ref(?:erence)?s?)[\s:]*#(\d+)/gi;
+            let match;
+            while ((match = keywordRegex.exec(textSources)) !== null) {
+              issueSet.add(parseInt(match[1], 10));
+            }
+
+            // Also detect standalone (#123) in PR title
+            const titleHashRegex = /#(\d+)/g;
+            while ((match = titleHashRegex.exec(pr.title || '')) !== null) {
+              issueSet.add(parseInt(match[1], 10));
+            }
+
+            // Also detect issue number from branch name:
+            // Matches: fix/issue-12, feat/12-something, bugfix/#12, issue/12
+            const branchName = (pr.head && pr.head.ref) ? pr.head.ref : '';
+            const branchRegexes = [
+              /issue[-_/]#?(\d+)/i,
+              /^(?:feat|fix|bugfix|hotfix|perf|refactor|docs|test|ci)\/#?(\d+)(?:[-_]|$)/i,
+              /^#?(\d+)[-_]/
+            ];
+            for (const rx of branchRegexes) {
+              const m = branchName.match(rx);
+              if (m && m[1]) {
+                issueSet.add(parseInt(m[1], 10));
+              }
+            }
+
+            // Do not allow a PR to reference its own PR number
+            issueSet.delete(pr.number);
+
+            const issueNumbers = Array.from(issueSet).filter((n) => Number.isInteger(n) && n > 0);
+            if (issueNumbers.length === 0) {
+              core.info('No linked issue numbers detected in PR title, body, or branch name.');
+              return;
+            }
+
+            core.info(`Detected linked issue(s): ${issueNumbers.map((n) => '#' + n).join(', ')}`);
+
+            // 1. When PR is opened/edited/reopened: ensure "Closes #N" is present in PR body so GitHub's native
+            //    Development sidebar also links the issue, and add a status comment/label on the issue.
+            if (context.payload.action !== 'closed') {
+              const currentBody = pr.body || '';
+              const missingKeywords = issueNumbers.filter((num) => {
+                const checkRx = new RegExp(`(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s+#${num}\\b`, 'i');
+                return !checkRx.test(currentBody);
+              });
+
+              if (missingKeywords.length > 0) {
+                const autoFooter = `\n\n---\n> 🔗 **Auto-Linked Issue(s)**: ${missingKeywords.map((n) => `Closes #${n}`).join(', ')}`;
+                await github.rest.pulls.update({
+                  owner,
+                  repo,
+                  pull_number: pr.number,
+                  body: currentBody + autoFooter,
+                });
+                core.info(`Appended auto-close footer to PR #${pr.number}: ${missingKeywords.join(', ')}`);
+              }
+            }
+
+            // 2. When PR is CLOSED and MERGED: automatically close every linked open issue with a resolution summary
+            if (context.payload.action === 'closed' && pr.merged === true) {
+              for (const issueNumber of issueNumbers) {
+                try {
+                  const { data: issue } = await github.rest.issues.get({
+                    owner,
+                    repo,
+                    issue_number: issueNumber,
+                  });
+
+                  // Skip if the number refers to another Pull Request rather than an Issue
+                  if (issue.pull_request) {
+                    continue;
+                  }
+
+                  if (issue.state !== 'closed') {
+                    await github.rest.issues.createComment({
+                      owner,
+                      repo,
+                      issue_number: issueNumber,
+                      body: [
+                        `### ✅ Resolved & Closed via Pull Request #${pr.number}`,
+                        ``,
+                        `This issue has been automatically closed because **[PR #${pr.number} (${pr.title})](${pr.html_url})** by @${pr.user.login} was merged into \`${pr.base.ref}\`.`,
+                        ``,
+                        `- **Merged Commit**: \`${pr.merge_commit_sha ? pr.merge_commit_sha.slice(0, 7) : 'HEAD'}\``,
+                        `- **Target Branch**: \`${pr.base.ref}\``
+                      ].join('\n'),
+                    });
+
+                    await github.rest.issues.update({
+                      owner,
+                      repo,
+                      issue_number: issueNumber,
+                      state: 'closed',
+                      state_reason: 'completed',
+                    });
+
+                    core.info(`Successfully closed issue #${issueNumber}.`);
+                  } else {
+                    core.info(`Issue #${issueNumber} is already closed.`);
+                  }
+                } catch (err) {
+                  core.warning(`Could not process issue #${issueNumber}: ${err.message}`);
+                }
+              }
+            }

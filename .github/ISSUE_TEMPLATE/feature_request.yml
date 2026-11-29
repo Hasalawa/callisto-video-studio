@@ -1,0 +1,26 @@
+name: ✨ Feature Request
+description: Propose a new editing tool, effect, transition, AI workflow, or performance enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: subsystem
+    attributes:
+      label: Target Subsystem
+      options:
+        - Timeline Engine (crates/callisto-core/src/timeline.rs)
+        - Media Management & Proxies (crates/callisto-core/src/media_services.rs)
+        - Effects, Color Grading & Scopes (crates/callisto-core/src/editing_subsystems.rs)
+        - Render & Export Pipeline (crates/callisto-core/src/render.rs)
+        - AI Studio (crates/callisto-core/src/ai.rs)
+        - React / TypeScript Workstation UI (src/)
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Feature Description & Use Case
+      placeholder: Describe the editing capability and how it benefits video editors...
+    validations:
+      required: true

@@ -1,0 +1,42 @@
+name: 🐛 Bug Report
+description: Report a reproducible defect in Callisto Video Studio (Desktop or Web Workstation)
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform / Environment
+      options:
+        - Windows 11 x64 (Desktop App)
+        - Windows 10 x64 (Desktop App)
+        - Web Workstation (GitHub Pages / Browser)
+        - Linux / macOS Development Build
+    validations:
+      required: true
+
+  - type: input
+    id: sequence_settings
+    attributes:
+      label: Sequence Resolution & Frame Rate
+      placeholder: "e.g. 1920x1080 @ 30 FPS (Rec.709)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open Callisto Video Studio...
+        2. Import media file...
+        3. Split clip at frame...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+    validations:
+      required: true
