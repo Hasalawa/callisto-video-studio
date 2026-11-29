@@ -89,7 +89,7 @@ jobs:
         run: ./scripts/deploy-release.ps1
 
       - name: Upload Release Artifacts & Update Manifest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: callisto-video-studio-windows-x64-release
           path: |
