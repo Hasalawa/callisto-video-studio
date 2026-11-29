@@ -1,0 +1,193 @@
+name: Automated Issue & PR Triage, Label Sync & Smart Labeler
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+  workflow_dispatch:
+
+# Least-privilege top-level permissions (read-only by default)
+permissions:
+  contents: read
+
+jobs:
+  triage-and-label:
+    name: Sync Standard Labels & Auto-Label Issue / PR
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+      contents: read
+    steps:
+      - name: Ensure Standard Repository Labels & Apply Smart Classification
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
+            // 1. Standard Repository Label Taxonomy (Auto-created if missing)
+            const standardLabels = [
+              // Type labels
+              { name: 'type: bug', color: 'd73a4a', description: 'Confirmed defect or unexpected runtime behavior' },
+              { name: 'type: enhancement', color: 'a2eeef', description: 'New feature or editing capability request' },
+              { name: 'type: performance', color: 'f9d0c4', description: 'Frame evaluation, memory, or rendering optimization' },
+              { name: 'type: security', color: 'ee0701', description: 'Security control, CSP, IPC, or dependency hardening' },
+              { name: 'type: documentation', color: '0075ca', description: 'Architecture, README, user guide, or diagram updates' },
+              { name: 'type: refactor', color: 'fef2c0', description: 'SOLID / DRY code restructuring without behavior change' },
+              { name: 'type: test', color: 'bfd4f2', description: 'Rust workspace or Vitest automated test coverage' },
+              { name: 'type: ci-cd', color: 'cfd3d7', description: 'GitHub Actions workflows and release packaging scripts' },
+
+              // Area / Subsystem labels
+              { name: 'area: core-engine', color: 'f97316', description: 'crates/callisto-core Rust domain engine' },
+              { name: 'area: timeline', color: '3b82f6', description: 'Multi-track timeline, snapping, ripple, and commands' },
+              { name: 'area: media-proxy', color: '06b6d4', description: 'Media import, probing, thumbnails, waveforms, and proxies' },
+              { name: 'area: vfx-color', color: '8b5cf6', description: 'Effects, masks, chroma key, motion tracking, and color scopes' },
+              { name: 'area: audio', color: '10b981', description: '48kHz stereo mixer, 3-band EQ, panning, and peak meters' },
+              { name: 'area: render-export', color: 'ec4899', description: 'Timeline compiler, FFmpeg muxer, hardware encoding, and export FSM' },
+              { name: 'area: ai-studio', color: 'a855f7', description: 'Subtitles, SRT/VTT, translation, silence removal, and TTS' },
+              { name: 'area: database-sqlite', color: '0ea5e9', description: 'crates/callisto-db SQLite WAL and schema migrations' },
+              { name: 'area: tauri-ipc', color: '14b8a6', description: 'src-tauri desktop host, capabilities, and IPC commands' },
+              { name: 'area: ui-frontend', color: '61dafb', description: 'React 18, TypeScript, Zustand stores, and Tailwind panels' },
+
+              // Priority & Lifecycle Status labels
+              { name: 'priority: critical', color: 'b60205', description: 'P0 crash, data loss, or security issue' },
+              { name: 'priority: high', color: 'd93f0b', description: 'P1 major workflow defect' },
+              { name: 'priority: medium', color: 'fbca04', description: 'P2 standard feature or bug' },
+              { name: 'status: triage', color: 'ededed', description: 'Awaiting initial engineering review' },
+              { name: 'status: in-progress', color: '1d76db', description: 'Linked to an active open Pull Request' },
+              { name: 'status: completed', color: '0e8a16', description: 'Resolved and closed via merged Pull Request' },
+
+              // PR Size labels
+              { name: 'size: XS', color: '2cbe4e', description: '< 25 lines changed' },
+              { name: 'size: S', color: '55a532', description: '25 - 99 lines changed' },
+              { name: 'size: M', color: 'e36209', description: '100 - 299 lines changed' },
+              { name: 'size: L', color: 'd93f0b', description: '300 - 699 lines changed' },
+              { name: 'size: XL', color: 'b60205', description: '700+ lines changed' }
+            ];
+
+            const existingLabels = await github.paginate(github.rest.issues.listLabelsForRepo, {
+              owner,
+              repo,
+              per_page: 100
+            });
+            const existingNames = new Set(existingLabels.map((l) => l.name.toLowerCase()));
+
+            for (const lbl of standardLabels) {
+              if (!existingNames.has(lbl.name.toLowerCase())) {
+                try {
+                  await github.rest.issues.createLabel({
+                    owner,
+                    repo,
+                    name: lbl.name,
+                    color: lbl.color,
+                    description: lbl.description
+                  });
+                } catch (e) {
+                  // Ignore race condition if label was created concurrently
+                }
+              }
+            }
+
+            // Helper rule matcher based on safe string inspection (zero shell eval)
+            function classifyText(title, body) {
+              const combined = `${title || ''}\n${body || ''}`.toLowerCase();
+              const matched = new Set();
+
+              // Type classification
+              if (/\b(bug|fix|crash|error|broken|regression|defect|fail)\b/.test(combined)) matched.add('type: bug');
+              if (/\b(feat|feature|enhancement|add|support|implement|proposal)\b/.test(combined)) matched.add('type: enhancement');
+              if (/\b(perf|performance|fps|optimize|memory|latency|benchmark|virtualiz)\b/.test(combined)) matched.add('type: performance');
+              if (/\b(sec|security|csp|vulnerability|traversal|cve|audit|signature|ed25519)\b/.test(combined)) matched.add('type: security');
+              if (/\b(doc|docs|readme|guide|diagram|mermaid|contributing|changelog)\b/.test(combined)) matched.add('type: documentation');
+              if (/\b(refactor|solid|dry|cleanup|decouple)\b/.test(combined)) matched.add('type: refactor');
+              if (/\b(test|vitest|unit test|integration test|e2e)\b/.test(combined)) matched.add('type: test');
+
+              // Area classification
+              if (/\b(timeline|track|clip|playhead|snap|ripple|roll|slip|marker)\b/.test(combined)) matched.add('area: timeline');
+              if (/\b(media|import|proxy|thumbnail|waveform|relink|bin|folder)\b/.test(combined)) matched.add('area: media-proxy');
+              if (/\b(vfx|mask|chroma|green screen|color|lut|wheel|scope|vectorscope|tracker|speed ramp|blend)\b/.test(combined)) matched.add('area: vfx-color');
+              if (/\b(audio|eq|equalizer|pan|meter|gain|pcm|wav|stereo)\b/.test(combined)) matched.add('area: audio');
+              if (/\b(render|export|ffmpeg|mp4|mov|h264|h265|nvenc|qsv|amf|muxer)\b/.test(combined)) matched.add('area: render-export');
+              if (/\b(ai|subtitle|srt|vtt|translat|silence|scene cut|tts|voiceover|whisper)\b/.test(combined)) matched.add('area: ai-studio');
+              if (/\b(sqlite|database|migration|wal|callisto-db|repository)\b/.test(combined)) matched.add('area: database-sqlite');
+              if (/\b(tauri|ipc|capability|installer|nsis|msi)\b/.test(combined)) matched.add('area: tauri-ipc');
+              if (/\b(react|zustand|tailwind|modal|panel|inspector|canvas)\b/.test(combined)) matched.add('area: ui-frontend');
+
+              // Priority classification
+              if (/\b(critical|p0|data loss|corrupt|security violation)\b/.test(combined)) {
+                matched.add('priority: critical');
+              } else if (/\b(high priority|p1|blocker)\b/.test(combined)) {
+                matched.add('priority: high');
+              } else {
+                matched.add('priority: medium');
+              }
+
+              return Array.from(matched);
+            }
+
+            // 2. Handle Issue Event
+            if (context.payload.issue && !context.payload.issue.pull_request) {
+              const issue = context.payload.issue;
+              const labelsToAdd = classifyText(issue.title, issue.body);
+              if (context.payload.action === 'opened') {
+                labelsToAdd.push('status: triage');
+              }
+              if (labelsToAdd.length > 0) {
+                await github.rest.issues.addLabels({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  labels: labelsToAdd
+                });
+              }
+            }
+
+            // 3. Handle Pull Request Event (Text + Changed File Paths + Diff Size)
+            if (context.payload.pull_request) {
+              const pr = context.payload.pull_request;
+              const labelsSet = new Set(classifyText(pr.title, pr.body));
+
+              // Classify changed file paths
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner,
+                repo,
+                pull_number: pr.number,
+                per_page: 100
+              });
+
+              let totalLines = 0;
+              for (const f of files) {
+                totalLines += (f.additions || 0) + (f.deletions || 0);
+                const p = f.filename;
+                if (p.startsWith('crates/callisto-core/')) labelsSet.add('area: core-engine');
+                if (p.includes('timeline') || p.includes('command.rs')) labelsSet.add('area: timeline');
+                if (p.includes('media')) labelsSet.add('area: media-proxy');
+                if (p.includes('editing_subsystems') || p.includes('Vfx') || p.includes('Color')) labelsSet.add('area: vfx-color');
+                if (p.includes('render')) labelsSet.add('area: render-export');
+                if (p.includes('ai')) labelsSet.add('area: ai-studio');
+                if (p.startsWith('crates/callisto-db/')) labelsSet.add('area: database-sqlite');
+                if (p.startsWith('src-tauri/')) labelsSet.add('area: tauri-ipc');
+                if (p.startsWith('src/')) labelsSet.add('area: ui-frontend');
+                if (p.endsWith('.md') || p.endsWith('.svg')) labelsSet.add('type: documentation');
+                if (p.startsWith('.github/') || p.startsWith('scripts/')) labelsSet.add('type: ci-cd');
+              }
+
+              // Assign PR Size label
+              const sizeLabel =
+                totalLines < 25 ? 'size: XS' :
+                totalLines < 100 ? 'size: S' :
+                totalLines < 300 ? 'size: M' :
+                totalLines < 700 ? 'size: L' : 'size: XL';
+              labelsSet.add(sizeLabel);
+
+              if (labelsSet.size > 0) {
+                await github.rest.issues.addLabels({
+                  owner,
+                  repo,
+                  issue_number: pr.number,
+                  labels: Array.from(labelsSet)
+                });
+              }
+            }

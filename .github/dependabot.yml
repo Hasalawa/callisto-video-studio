@@ -1,0 +1,31 @@
+version: 2
+updates:
+  # 1. Rust Cargo Workspace Dependencies
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "type: security"
+      - "area: core-engine"
+
+  # 2. Frontend NPM Dependencies
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "type: security"
+      - "area: ui-frontend"
+
+  # 3. GitHub Actions Workflow Dependencies
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "type: ci-cd"
+      - "type: security"
