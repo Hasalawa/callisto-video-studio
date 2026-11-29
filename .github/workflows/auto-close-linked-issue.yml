@@ -18,7 +18,7 @@ jobs:
       contents: read
     steps:
       - name: Extract Issue Numbers & Manage Issue Lifecycle
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const pr = context.payload.pull_request;
