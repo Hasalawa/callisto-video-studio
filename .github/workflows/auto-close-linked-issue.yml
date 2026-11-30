@@ -88,6 +88,18 @@ jobs:
                   const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number: issueNumber });
                   if (issue.pull_request || issue.state === 'closed') continue;
 
+                  // Auto-assign the linked issue to the PR author if nobody is assigned yet
+                  if ((!issue.assignees || issue.assignees.length === 0) && pr.user && pr.user.type !== 'Bot') {
+                    try {
+                      await github.rest.issues.addAssignees({
+                        owner,
+                        repo,
+                        issue_number: issueNumber,
+                        assignees: [pr.user.login],
+                      });
+                    } catch (e) {}
+                  }
+
                   await github.rest.issues.addLabels({
                     owner,
                     repo,

@@ -1,0 +1,10 @@
+# ==============================================================================
+# CALLISTO VIDEO STUDIO — CODEOWNERS
+# Automatically requests review from the lead maintainer on Pull Requests.
+# ==============================================================================
+
+*                   @Hasalawa
+/crates/            @Hasalawa
+/src-tauri/         @Hasalawa
+/src/               @Hasalawa
+/.github/           @Hasalawa
