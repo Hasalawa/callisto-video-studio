@@ -1,0 +1,843 @@
+[
+  {
+    "title": "[Feature]: Add Interactive Keyboard Shortcuts Cheat-Sheet Modal (? / F1)",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: ui-frontend"],
+    "overview": "Add a searchable Keyboard Shortcuts Cheat-Sheet Modal that opens when the user presses `?` or clicks **Help -> Keyboard Shortcuts** in the top menu bar.",
+    "files": ["src/components/shell/TopMenuBar.tsx", "src/store/useWorkspaceStore.ts", "src/components/modals/ShortcutsModal.tsx"],
+    "criteria": [
+      "Displays categorized shortcuts for Transport, Tools, Timeline Editing, and File operations.",
+      "Includes a real-time search/filter input inside the modal.",
+      "Closes cleanly on Escape or Close button click."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Timeline Track Color Swatch Picker in Track Header",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: timeline", "area: ui-frontend"],
+    "overview": "Allow editors to customize the accent color badge of any timeline track directly from `TimelineTrackHeader.tsx`.",
+    "files": ["src/components/panels/timeline/TimelineTrackHeader.tsx", "src/store/useProjectStore.ts"],
+    "criteria": [
+      "Clicking a color swatch dot on a track header opens an 8-color broadcast palette popover.",
+      "Selecting a color updates the track accent and supports Undo/Redo."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Social Media Aspect Ratio Quick-Switch Presets (9:16, 1:1, 4:5, 21:9) in Program Monitor",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: ui-frontend"],
+    "overview": "Add an aspect-ratio quick selector in the Program Monitor header so creators can switch between 16:9, 9:16 Vertical, 1:1 Square, 4:5 Portrait, and 21:9 CinemaScope.",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx", "src/store/useProjectStore.ts"],
+    "criteria": [
+      "Selector updates sequence resolution and aspect ratio non-destructively.",
+      "Program Monitor canvas viewport resizes smoothly to match the chosen aspect ratio."
+    ]
+  },
+  {
+    "title": "[Feature]: Export & Import Custom Color Grading Presets as JSON (.cvslut)",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: vfx-color"],
+    "overview": "Let colorists save and load their current `ColorGrading` settings (Exposure, Contrast, Lift/Gamma/Gain wheels, RGB Curve points, and LUT name) as a reusable preset in the Color Inspector Tab.",
+    "files": ["src/components/panels/inspector/ColorInspectorTab.tsx", "src/types/callisto.ts"],
+    "criteria": [
+      "Includes 4 built-in looks (Cinema Teal & Orange, Monochrome Noir, Warm Documentary, Cyberpunk Neon) plus custom JSON preset export/import.",
+      "Applying a preset supports Undo/Redo."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement J / K / L Broadcast Shuttle Playback Speed Controls",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: timeline", "area: ui-frontend"],
+    "overview": "Support standard broadcast NLE J/K/L keyboard shuttle transport (`L` forward 1x/2x/4x, `K` pause, `J` reverse -1x/-2x/-4x).",
+    "files": ["src/services/playbackEngine.ts", "src/store/useWorkspaceStore.ts", "src/App.tsx"],
+    "criteria": [
+      "PlaybackSyncController supports positive and negative shuttle speed multipliers.",
+      "Program Monitor status badge displays the active shuttle multiplier."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Film Halation, Chromatic Aberration & Film Grain Effects to EffectsSubsystem",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: vfx-color"],
+    "overview": "Extend `BuiltinEffectKind` and `EffectEvaluationStrategy` in `crates/callisto-core/src/editing_subsystems.rs` with Film Halation, Chromatic Aberration, and 35mm Film Grain.",
+    "files": ["crates/callisto-core/src/editing_subsystems.rs", "src/components/panels/inspector/EffectsInspectorTab.tsx"],
+    "criteria": [
+      "BuiltinEffectKind includes FilmHalation, ChromaticAberration, and FilmGrain.",
+      "EffectsSubsystem evaluates their keyframed intensities and emits matching FFmpeg filter expressions."
+    ]
+  },
+  {
+    "title": "[Feature]: Automated Audio Ducking Under Dialogue Clips in AudioEditingSubsystem",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: audio"],
+    "overview": "Automatically lower background music tracks by a configurable dB amount (e.g., -9 dB) with smooth attack/release ramps whenever dialogue clips are active on Audio 1.",
+    "files": ["crates/callisto-core/src/editing_subsystems.rs", "src/components/panels/inspector/AudioInspectorTab.tsx"],
+    "criteria": [
+      "Generates non-destructive `audio.volume_db` keyframes on music clips during dialogue intervals.",
+      "Adds an Auto-Duck Background Music trigger in AudioInspectorTab."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Timeline Marker Filtering, Color Categories & Marker Jump List Panel",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: timeline", "area: ui-frontend"],
+    "overview": "Add a collapsible Markers List drawer in the Timeline panel listing all markers with SMPTE timecodes, color categories, search filtering, and one-click playhead jump.",
+    "files": ["src/components/panels/TimelinePanel.tsx", "src/components/panels/timeline/TimelineRuler.tsx"],
+    "criteria": [
+      "Editors can filter markers by label or color, rename a marker, or delete a marker.",
+      "Clicking any marker jumps playheadFrame to marker.frame."
+    ]
+  },
+  {
+    "title": "[Feature]: Add OpenTimelineIO (.otio) & Final Cut Pro XML (.fcpxml) Sequence Interchange Exporter",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: timeline"],
+    "overview": "Implement a pure-Rust exporter in `callisto-core` that serializes a `Sequence` into OpenTimelineIO (`.otio` JSON) format for post-production interchange.",
+    "files": ["crates/callisto-core/src/project.rs", "crates/callisto-core/src/lib.rs"],
+    "criteria": [
+      "Exports rational FrameRate, Track stack, Clip TimeRange bounds, and Transition spans into valid OpenTimelineIO JSON.",
+      "Includes roundtrip unit tests in crates/callisto-core/src/lib.rs."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement EBU R128 / ITU-R BS.1770 Integrated Loudness (LUFS) Analyzer in AudioRenderer",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: audio", "area: render-export"],
+    "overview": "Add an integrated loudness (LUFS) and True Peak (dBTP) analyzer and normalizer to `AudioRenderer` for -14 LUFS Streaming and -23 LUFS Broadcast targets.",
+    "files": ["crates/callisto-core/src/render.rs", "src/components/modals/ExportModal.tsx"],
+    "criteria": [
+      "Computes gated integrated loudness (LUFS) and peak dBFS across the mixed 48 kHz stereo PCM buffer.",
+      "Exposes loudness target selection in ExportModal."
+    ]
+  },
+  {
+    "title": "[Feature]: Interactive Bezier Spline Curve Editor Canvas for Keyframes & RGB Color Curves",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: vfx-color", "area: ui-frontend"],
+    "overview": "Build an interactive 256x256 Canvas/SVG Bezier Spline Curve Editor inside `ColorInspectorTab.tsx` and `TransformInspectorTab.tsx` for draggable control points.",
+    "files": ["src/components/panels/inspector/ColorInspectorTab.tsx", "src/components/panels/inspector/TransformInspectorTab.tsx"],
+    "criteria": [
+      "Supports dragging control points across Shadows, Midtones, and Highlights.",
+      "Double-clicking resets the curve to the linear diagonal."
+    ]
+  },
+  {
+    "title": "[Feature]: Multi-Cam Synchronization & 4-Up Angle Switcher in Program Monitor",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: timeline", "area: ui-frontend"],
+    "overview": "Synchronize multiple camera tracks via audio waveform peak correlation and provide a 2x2 4-Angle Multi-Cam switcher in `PreviewMonitorPanel.tsx`.",
+    "files": ["crates/callisto-core/src/timeline.rs", "src/components/panels/PreviewMonitorPanel.tsx"],
+    "criteria": [
+      "Aligns 2-4 video clips on separate tracks by audio peak offset.",
+      "Provides a 2x2 angle preview bank in Program Monitor for live angle cutting."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Rule-of-Thirds, Center Crosshair & Golden Ratio Grid Overlays to Program Monitor",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: ui-frontend"],
+    "overview": "Extend the Safe Guides overlay in `PreviewMonitorPanel.tsx` with toggleable Rule-of-Thirds (3x3), Center Crosshair, and Golden Ratio composition grids.",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx", "src/store/useWorkspaceStore.ts"],
+    "criteria": [
+      "Adds composition grid mode selector next to Safe Guides in Program Monitor.",
+      "Renders crisp non-intrusive guide lines on the preview canvas without affecting exported video."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Timecode Frame Calculator Utility Popover (SMPTE <-> Frames <-> Milliseconds)",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: ui-frontend", "area: timeline"],
+    "overview": "Provide a quick Timecode Calculator popover near the Program Monitor timecode display allowing editors to add/subtract SMPTE timecodes and convert between frames and milliseconds.",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx", "src/types/callisto.ts"],
+    "criteria": [
+      "Supports addition/subtraction of SMPTE timecodes at the active sequence's rational FrameRate.",
+      "Includes a 'Jump Playhead to Result' button."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Media Library Asset Star Rating (1-5 Stars) & Favorites Filter",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: media-proxy", "area: ui-frontend"],
+    "overview": "Allow editors to rate imported media clips (1-5 stars) or mark them as Favorites in `MediaLibraryPanel.tsx` and filter/sort by rating.",
+    "files": ["src/components/panels/MediaLibraryPanel.tsx", "src/types/callisto.ts"],
+    "criteria": [
+      "Adds star rating / favorite toggle on media grid and list items.",
+      "Adds a 'Favorites Only' quick filter pill in Media Library."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Clip Notes & Scene Take Metadata Fields in Transform Inspector",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: timeline", "area: ui-frontend"],
+    "overview": "Add editable Scene, Take, Camera Roll, and Editor Notes fields to timeline clips so assistant editors can annotate selects non-destructively.",
+    "files": ["src/components/panels/inspector/TransformInspectorTab.tsx", "src/types/callisto.ts"],
+    "criteria": [
+      "Persists optional `notes`, `scene`, and `take` metadata on `Clip` with `#[serde(default)]`.",
+      "Displays a tooltip badge on timeline clip blocks when notes are present."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Custom Project Notes & Production Slate Scratchpad Modal",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: ui-frontend"],
+    "overview": "Expose `ProjectDocument.metadata.description` and production notes in a dedicated Scratchpad / Production Slate drawer accessible from the top menu bar.",
+    "files": ["src/components/modals/ProjectManagerModal.tsx", "src/store/useProjectStore.ts"],
+    "criteria": [
+      "Editors can edit project director notes, client revision checklists, and delivery specs.",
+      "Changes persist inside the `.cvsproj` manifest on save."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Audio Peak Clipping Indicator LED & Master Bus Reset in Program Monitor",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: audio", "area: ui-frontend"],
+    "overview": "Upgrade the bottom-right stereo master meter in `PreviewMonitorPanel.tsx` with a latching red Peak Clipping LED (`> 0.0 dBFS`) that resets when clicked.",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx", "src/types/callisto.ts"],
+    "criteria": [
+      "Uses `computeMasterStereoMeter` to drive real-time L/R bars and clipping indicator.",
+      "Clicking the clipping LED clears the peak hold state."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Timeline Track Height Presets (Compact, Medium, Tall, Cinema Expanded)",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: timeline", "area: ui-frontend"],
+    "overview": "Allow users to resize individual track heights or switch all tracks between Compact (`36px`), Normal (`56px`), and Expanded (`88px`) views.",
+    "files": ["src/components/panels/TimelinePanel.tsx", "src/components/panels/timeline/TimelineTrackHeader.tsx"],
+    "criteria": [
+      "Updates `track.height_px` and scales clip waveform/thumbnail previews accordingly.",
+      "Persists track height changes in project state."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Quick 'Zoom to Fit Entire Sequence' (Shift+Z) Button in Timeline Toolbar",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: timeline", "area: ui-frontend"],
+    "overview": "Add a one-click 'Zoom to Fit' button and `Shift+Z` shortcut that automatically calculates the optimal `timelineZoom` so the entire sequence fits inside the visible timeline viewport.",
+    "files": ["src/components/shell/MainToolbar.tsx", "src/components/panels/TimelinePanel.tsx"],
+    "criteria": [
+      "Computes `timelineZoom` from sequence total duration and timeline viewport width.",
+      "Bound to `Shift+Z` keyboard shortcut."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Clip Speed & Duration Dialog for Exact Target Duration Entry",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: timeline", "area: ui-frontend"],
+    "overview": "Allow editors to enter an exact target duration (in frames or SMPTE timecode) for a selected clip and automatically calculate the required constant speed multiplier.",
+    "files": ["src/components/panels/inspector/TransformInspectorTab.tsx", "crates/callisto-core/src/editing_subsystems.rs"],
+    "criteria": [
+      "Entering a target frame count updates `clip.speed` and `clip.duration_frames` synchronously.",
+      "Supports Undo/Redo."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Recently Used Effects & Effect Search Filter in EffectsInspectorTab",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: vfx-color", "area: ui-frontend"],
+    "overview": "Add a search bar and 'Recently Applied' quick pills to `EffectsInspectorTab.tsx` so editors can quickly filter the 13+ built-in visual effects.",
+    "files": ["src/components/panels/inspector/EffectsInspectorTab.tsx"],
+    "criteria": [
+      "Search input filters available effects by name or category in real time.",
+      "Displays top 3 recently used effects as one-click badges."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Export Preset Profiles for YouTube 4K, TikTok/Reels 9:16, Vimeo 1080p & Archive Master",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: render-export", "area: ui-frontend"],
+    "overview": "Add one-click platform delivery presets in `ExportModal.tsx` that pre-populate resolution, frame rate, codec, container, and bitrates.",
+    "files": ["src/components/modals/ExportModal.tsx", "crates/callisto-core/src/render.rs"],
+    "criteria": [
+      "Includes presets for YouTube 4K60 (45 Mbps), YouTube 1080p (18 Mbps), Vertical Short 1080x1920, and Broadcast WAV Audio.",
+      "Selecting a preset updates all ExportModal fields immediately."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Subtitle CPS (Characters Per Second) Readability Warning Badge in AI Studio",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: ai-studio", "area: ui-frontend"],
+    "overview": "Calculate and display the reading speed in Characters Per Second (CPS) for each generated or imported subtitle clip, highlighting captions that exceed 20 CPS (broadcast threshold).",
+    "files": ["src/components/modals/AiStudioModal.tsx", "src/services/aiSubtitleAndVfxService.ts"],
+    "criteria": [
+      "Computes `CPS = text.length / duration_seconds` for every subtitle cue.",
+      "Displays an amber warning badge when CPS > 20 so editors can split or shorten the caption."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Canvas Snapshot Frame Grab (.png Still Export) from Program Monitor",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: ui-frontend", "area: media-proxy"],
+    "overview": "Add a Camera / Snapshot button in the Program Monitor transport bar that exports the current composited playhead frame as a PNG image and optionally adds it to the Media Library.",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx", "src/store/useProjectStore.ts"],
+    "criteria": [
+      "Captures the current HTML5 Canvas frame at playheadFrame.",
+      "Triggers a PNG download or registers the still frame in the Media Library Images bin."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Track Solo-Safe (Ctrl+Click Solo) Mode for Music & Reference Tracks",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: timeline", "area: audio"],
+    "overview": "Allow editors to mark an audio track as Solo-Safe so it remains audible even when another audio track is soloed.",
+    "files": ["crates/callisto-core/src/timeline.rs", "src/components/panels/timeline/TimelineTrackHeader.tsx"],
+    "criteria": [
+      "Adds `#[serde(default)] pub solo_safe: bool` to `Track`.",
+      "Audio evaluation keeps `solo_safe` tracks active during solo monitoring."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Duplicate Sequence & Sequence Rename Actions in Timeline Sequence Tabs",
+    "difficulty": "beginner",
+    "goodFirst": true,
+    "areas": ["area: timeline", "area: ui-frontend"],
+    "overview": "Allow editors to duplicate an entire Sequence (e.g., to create a Director's Cut v2 or 60s Cutdown) and rename sequences directly from the sequence tab bar.",
+    "files": ["crates/callisto-core/src/project.rs", "src/components/panels/TimelinePanel.tsx"],
+    "criteria": [
+      "Deep-clones the active sequence with new UUIDs and appends `(Copy)` to its name.",
+      "Allows inline renaming of any sequence tab."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement Timeline In (`I`) and Out (`O`) Range Selection & Range Loop Playback",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: timeline", "area: ui-frontend"],
+    "overview": "Allow editors to set Sequence In (`I`) and Out (`O`) points on the timeline ruler, render a shaded work-area bar, and loop playback strictly between In and Out.",
+    "files": ["src/store/useWorkspaceStore.ts", "src/components/panels/timeline/TimelineRuler.tsx", "src/services/playbackEngine.ts"],
+    "criteria": [
+      "Pressing `I` sets `sequenceInFrame`, pressing `O` sets `sequenceOutFrame`, pressing `Alt+X` clears both.",
+      "When Loop Playback is enabled, playback wraps from `sequenceOutFrame` back to `sequenceInFrame`."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement 3-Point Editing (Source In/Out -> Timeline In) from Source Monitor",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: timeline", "area: ui-frontend"],
+    "overview": "When previewing a media asset in the Source Monitor, allow setting Source In/Out points and executing an Insert (`F9`) or Overwrite (`F10`) edit at the timeline playhead.",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx", "src/store/useProjectStore.ts", "crates/callisto-core/src/timeline.rs"],
+    "criteria": [
+      "Source Monitor displays In/Out trim markers for the currently previewed asset.",
+      "Insert and Overwrite buttons place the trimmed sub-clip onto the active target track at playheadFrame."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement Slide Edit Tool (Shift Clip Between Neighbors Without Changing Neighbor Start/End)",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: timeline"],
+    "overview": "Add a `Sequence::slide_clip` operation and `TimelineCommand::SlideClip` that moves a clip left or right between two adjacent clips by trimming the out-point of the preceding clip and the in-point of the following clip.",
+    "files": ["crates/callisto-core/src/timeline.rs", "crates/callisto-core/src/command.rs", "crates/callisto-core/src/lib.rs"],
+    "criteria": [
+      "Preserves total sequence duration while sliding the middle clip between its immediate neighbors.",
+      "Includes full Undo/Redo support via CommandHistory and unit tests."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement Gap Detection & 'Close All Track Gaps' Command in Timeline Engine",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: timeline"],
+    "overview": "Add a timeline utility in `callisto-core` that detects empty frame gaps on a track and provides a single reversible command to ripple-close all gaps.",
+    "files": ["crates/callisto-core/src/timeline.rs", "crates/callisto-core/src/command.rs", "src/components/panels/TimelinePanel.tsx"],
+    "criteria": [
+      "`Sequence::find_track_gaps(track_id)` returns all empty `TimeRange` intervals between clips.",
+      "`Sequence::close_track_gaps(track_id)` shifts clips left to eliminate gaps while respecting locked tracks."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Adjustment Layer Clips Applying Effects & Color Grading to All Underlying Tracks",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: vfx-color", "area: timeline"],
+    "overview": "Support creating an Adjustment Layer clip on any upper Video track (`V2`, `V3`) whose Color Grading, LUTs, and Visual Effects stack apply to all visible layers beneath it.",
+    "files": ["crates/callisto-core/src/timeline.rs", "crates/callisto-core/src/editing_subsystems.rs", "src/components/panels/PreviewMonitorPanel.tsx"],
+    "criteria": [
+      "`ClipSource` includes an `AdjustmentLayer` variant.",
+      "`CompositingSubsystem` propagates adjustment layer color/effect stacks onto lower video layers overlapping the same frame."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement Copy & Paste Attributes (Ctrl+Alt+V) Dialog Between Timeline Clips",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: timeline", "area: ui-frontend"],
+    "overview": "Allow editors to copy a clip (`Ctrl+C`) and choose **Paste Attributes (`Ctrl+Alt+V`)** to selectively apply Transform, Color Grading, Effects Stack, Masks, or Audio EQ onto another clip.",
+    "files": ["src/store/useProjectStore.ts", "src/components/panels/timeline/TimelineContextMenu.tsx"],
+    "criteria": [
+      "Provides checkboxes for Transform, Crop, Color Grade, Effects, Masks, and Audio Settings.",
+      "Applies selected attributes non-destructively with Undo/Redo."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Batch Media Relink By Folder Search When Multiple Assets Are Offline",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: media-proxy"],
+    "overview": "When a project folder is moved and multiple assets are marked `is_missing`, allow selecting a single root directory so `ProjectDocument::batch_relink_from_directory` automatically matches and relinks all missing assets by filename and SHA-256/size fingerprint.",
+    "files": ["crates/callisto-core/src/project.rs", "crates/callisto-core/src/media_services.rs", "src/components/panels/MediaLibraryPanel.tsx"],
+    "criteria": [
+      "Scans candidate directory recursively and relinks all matching offline assets in one pass.",
+      "Includes unit test in `crates/callisto-core/src/lib.rs`."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement Smart Bins (Dynamic Saved Search Filters) in Media Library & SQLite",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: media-proxy", "area: database-sqlite", "area: ui-frontend"],
+    "overview": "Allow editors to save dynamic filter rules (e.g., '4K Video Clips > 5s', 'Unproxied Media', '48kHz Audio') as Smart Bins that update automatically as new media is imported.",
+    "files": ["crates/callisto-db/src/repository.rs", "src/components/panels/MediaLibraryPanel.tsx"],
+    "criteria": [
+      "Evaluates filter predicates (media_kind, min_width, proxy_status, extension) dynamically.",
+      "Displays Smart Bins alongside standard folder bins in `MediaLibraryPanel`."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Histogram RGB Channel Overlay (Red, Green, Blue & Luma) in ColorScopeAnalyzer",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: vfx-color", "area: ui-frontend"],
+    "overview": "Extend `FrameScopeReport` in `crates/callisto-core/src/editing_subsystems.rs` with separate 16-bin Red, Green, and Blue channel histograms in addition to Luma.",
+    "files": ["crates/callisto-core/src/editing_subsystems.rs", "src/components/panels/PreviewMonitorPanel.tsx"],
+    "criteria": [
+      "`FrameScopeReport` includes `red_histogram_bins`, `green_histogram_bins`, and `blue_histogram_bins`.",
+      "Program Monitor Histogram scope renders RGB parade bars."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Vectorscope Skin-Tone I-Line Indicator & 75% Broadcast Chroma Targets",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: vfx-color", "area: ui-frontend"],
+    "overview": "Enhance the Vectorscope mode in `PreviewMonitorPanel.tsx` with the standard skin-tone I-line (`~123 deg` in UV space) and 75% Rec.709 color target boxes (`R`, `MG`, `B`, `CY`, `G`, `YL`).",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx", "crates/callisto-core/src/editing_subsystems.rs"],
+    "criteria": [
+      "Draws the diagonal skin-tone reference line and 6 graticule target boxes inside the Vectorscope overlay.",
+      "Plots evaluated chroma points from active video layers."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Split-Screen Wipe Comparison (Vertical/Horizontal Slider) for Before/After Color Grading",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: vfx-color", "area: ui-frontend"],
+    "overview": "Enhance the Before/After color bypass toggle in `PreviewMonitorPanel.tsx` with an interactive split-screen wipe mode where the left half shows ungraded original media and the right half shows the graded output.",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx"],
+    "criteria": [
+      "Supports Full Bypass and 50/50 Split-Screen Wipe comparison modes.",
+      "Uses canvas clipping (`ctx.clip()`) to render ungraded vs graded halves seamlessly."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Hue vs. Saturation & Hue vs. Luma Secondary Color Curves to ColorGrading",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: vfx-color"],
+    "overview": "Extend `ColorGrading` and `ColorGradingSubsystem` with selective secondary hue adjustments (`hue_vs_sat` and `hue_vs_luma` 6-color vector offsets for Red, Yellow, Green, Cyan, Blue, Magenta).",
+    "files": ["crates/callisto-core/src/timeline.rs", "crates/callisto-core/src/editing_subsystems.rs", "src/components/panels/inspector/ColorInspectorTab.tsx"],
+    "criteria": [
+      "Adds `#[serde(default)]` secondary hue vector fields to `ColorGrading` preserving `.cvsproj` v1 compatibility.",
+      "Exposes sliders in `ColorInspectorTab.tsx`."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Audio Pitch Shifter (Semitone Control) with Pitch-Preserving Speed Ramps",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: audio"],
+    "overview": "Add `pitch_semitones: f64` (`-12.0 .. +12.0`) and `preserve_pitch_on_speed_change: bool` to `AudioProperties` and compile matching `asetrate`/`atempo`/`rubberband` FFmpeg audio filters.",
+    "files": ["crates/callisto-core/src/timeline.rs", "crates/callisto-core/src/render.rs", "src/components/panels/inspector/AudioInspectorTab.tsx"],
+    "criteria": [
+      "Persists pitch settings with `#[serde(default)]`.",
+      "Adds pitch control slider and 'Maintain Audio Pitch During Speed Changes' checkbox in `AudioInspectorTab`."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Broadcast Limiter & Compressor Dynamics Controls to AudioProperties",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: audio", "area: render-export"],
+    "overview": "Extend `AudioEditingSubsystem` and `AudioRenderer` with dynamic range compression (`threshold_db`, `ratio`, `makeup_gain_db`) and a brickwall peak limiter (`-1.0 dBTP`).",
+    "files": ["crates/callisto-core/src/editing_subsystems.rs", "crates/callisto-core/src/render.rs", "src/components/panels/inspector/AudioInspectorTab.tsx"],
+    "criteria": [
+      "Applies soft-knee compression and brickwall limiting in `AudioRenderer::mix_stereo_bus`.",
+      "Prevents digital clipping when multiple high-gain audio tracks overlap."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Animated Lower-Third & Title Preset Gallery with Live Thumbnail Previews",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: ui-frontend"],
+    "overview": "Expand `TextInspectorTab.tsx` with a visual gallery of 8 ready-to-use broadcast title and lower-third templates (*Breaking News Banner*, *Documentary Speaker ID*, *Minimal Cinema Title*, *Chapter Card*, *Social Callout*).",
+    "files": ["src/components/panels/inspector/TextInspectorTab.tsx", "crates/callisto-core/src/editing_subsystems.rs"],
+    "criteria": [
+      "Clicking any template card applies typography, color palette, background banner, and entry animation preset.",
+      "Supports Undo/Redo."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Custom Keyframe Easing Preset Library (Cubic, Quart, Quint, Back, Elastic, Bounce)",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: timeline"],
+    "overview": "Extend `Clip::evaluate_property` in `crates/callisto-core/src/timeline.rs` and `evaluateClipPropertyAtFrame` in `src/types/callisto.ts` with additional mathematical easing curves (`EaseInOutCubic`, `OvershootBack`, `SpringElastic`).",
+    "files": ["crates/callisto-core/src/timeline.rs", "src/types/callisto.ts", "src/components/panels/inspector/TransformInspectorTab.tsx"],
+    "criteria": [
+      "Both Rust and TypeScript evaluators produce identical interpolated values for all new easing modes.",
+      "Includes unit test verifying boundary and midpoint values."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Render Queue Batch Exporter (Export Multiple Sequences or Formats Sequentially)",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: render-export", "area: database-sqlite", "area: ui-frontend"],
+    "overview": "Allow editors to queue multiple export jobs (e.g., 4K MP4 Master + 1080p MP4 Web + 48kHz WAV Audio Stems) in `ExportModal.tsx` and execute the queue sequentially.",
+    "files": ["src/components/modals/ExportModal.tsx", "crates/callisto-db/src/repository.rs", "src-tauri/src/commands/render_cmds.rs"],
+    "criteria": [
+      "Supports adding jobs to the SQLite `export_jobs` queue in `Queued` state before starting batch execution.",
+      "Displays overall batch progress and individual job statuses."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Audio Stem Export Mode (Export Each Audio Track as a Separate 48kHz WAV File)",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: render-export", "area: audio"],
+    "overview": "Allow sound mixers to export isolated WAV audio stems per track (`Dialogue_Stem.wav`, `Music_Stem.wav`, `SFX_Stem.wav`) in a single operation.",
+    "files": ["crates/callisto-core/src/render.rs", "src/components/modals/ExportModal.tsx"],
+    "criteria": [
+      "Implement `AudioRenderer::export_isolated_track_stems(project, output_dir)`.",
+      "Generates validated 48 kHz 16-bit stereo PCM `.wav` files for each unmuted audio track."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Subtitle Burn-In vs. Sidecar (.srt / .vtt) Export Option in ExportModal",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: render-export", "area: ai-studio"],
+    "overview": "Add a subtitle delivery selector in `ExportModal.tsx` allowing editors to choose between **Burn-In Subtitles into Video**, **Export Sidecar `.srt`/`.vtt` File Alongside Video**, or **Disable Subtitles**.",
+    "files": ["src/components/modals/ExportModal.tsx", "crates/callisto-core/src/render.rs", "crates/callisto-core/src/ai.rs"],
+    "criteria": [
+      "When Sidecar mode is chosen, automatically writes `<output_name>.srt` and `<output_name>.vtt` next to the exported video container.",
+      "Includes unit test in `crates/callisto-core/src/lib.rs`."
+    ]
+  },
+  {
+    "title": "[Feature]: Add AI Auto-Chapter Generator Exporting YouTube Timestamp Chapters from Sequence Markers",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: ai-studio", "area: timeline"],
+    "overview": "Generate formatted YouTube description chapter timestamps (`00:00 Intro`, `01:24 Main Feature`, etc.) automatically from sequence markers and AI scene cut boundaries.",
+    "files": ["crates/callisto-core/src/ai.rs", "src/components/modals/AiStudioModal.tsx"],
+    "criteria": [
+      "Formats sequence markers and scene cuts into `MM:SS Title` lines starting at `00:00`.",
+      "Adds a 'Copy YouTube Chapters' button in `AiStudioModal.tsx`."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Bilingual Dual-Language Subtitle Stack Generator in SubtitleTranslationService",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: ai-studio"],
+    "overview": "Support rendering bilingual subtitles where the primary language (`original_text`) appears on line 1 and the translated target language appears on line 2 of the subtitle overlay.",
+    "files": ["crates/callisto-core/src/ai.rs", "src/components/modals/AiStudioModal.tsx"],
+    "criteria": [
+      "Adds a 'Bilingual Dual-Line Subtitles' option in `SubtitleTranslationService` and `AiStudioModal`.",
+      "Preserves both source and translated strings cleanly."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Project Archive / Collect Files Bundler (.callistopack Portable Directory)",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: media-proxy"],
+    "overview": "Implement `ProjectService::archive_project_bundle(project, target_dir)` that copies the `.cvsproj` manifest and all online referenced media assets into a self-contained portable folder with relative paths.",
+    "files": ["crates/callisto-core/src/service.rs", "crates/callisto-core/src/project.rs"],
+    "criteria": [
+      "Copies referenced media files into `<bundle_dir>/Media/` and rewrites `relative_path` entries.",
+      "Verifies the archived bundle loads with zero missing media on any machine."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Automatic Proxy Toggle When Playback Drops Below Target Frame Rate",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: ui-frontend", "area: media-proxy"],
+    "overview": "Monitor real-time frame interval jitter in `PlaybackSyncController` and automatically offer or switch `playbackQuality` to `Half (1/2)` or `Quarter (1/4)` when frame drops are detected.",
+    "files": ["src/services/playbackEngine.ts", "src/components/panels/PreviewMonitorPanel.tsx"],
+    "criteria": [
+      "Tracks dropped frames during active transport playback.",
+      "Displays a dropped-frame counter in the Program Monitor HUD."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Interactive On-Canvas Transform Gizmo (Drag, Resize Handles & Rotation Knob)",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: ui-frontend"],
+    "overview": "Allow editors to drag, scale, and rotate the currently selected video or text clip directly on the `PreviewMonitorPanel.tsx` canvas using mouse pointer events.",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx", "src/store/useProjectStore.ts"],
+    "criteria": [
+      "Draws a bounding box with 4 corner scale handles around the selected clip in Program Monitor when Select/Transform tool is active.",
+      "Dragging updates `transform.position_x/y` and `scale_x/y` in real time."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Interactive On-Canvas Crop Rectangle Handles When Crop Tool (K) Is Active",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: ui-frontend"],
+    "overview": "When the user selects the Crop Tool (`K`), render interactive Top, Bottom, Left, and Right crop boundary handles directly on the Program Monitor canvas.",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx", "src/store/useWorkspaceStore.ts"],
+    "criteria": [
+      "Displays shaded crop matte outside the active `CropRect` region when `activeTool === 'crop'`.",
+      "Dragging edge handles updates `clip.crop` percentages non-destructively."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Interactive On-Canvas Mask Vertex & Feather Ring Manipulation",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: vfx-color", "area: ui-frontend"],
+    "overview": "Render interactive center/radius handles for active `MaskShape` items on the Program Monitor canvas when the **VFX / Mask** inspector tab is open.",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx", "src/components/panels/inspector/VfxInspectorTab.tsx"],
+    "criteria": [
+      "Draws inner mask boundary and outer feather boundary dashed rings.",
+      "Allows dragging the mask center directly on the monitor canvas."
+    ]
+  },
+  {
+    "title": "[Feature]: AddEyedropper Color Picker on Program Monitor Canvas for Chroma Key Screen Sampling",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: vfx-color", "area: ui-frontend"],
+    "overview": "Allow users to sample the exact green/blue screen RGB pixel value directly from the Program Monitor canvas using `ctx.getImageData(x, y, 1, 1)` to set `chroma_key.key_color_hex`.",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx", "src/components/panels/inspector/VfxInspectorTab.tsx"],
+    "criteria": [
+      "Adds an Eyedropper button in the Chroma Key inspector section.",
+      "Clicking the canvas samples the pixel color and converts it to `#RRGGBB` hex."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Custom Transition Curve & Direction Parameters (Angle, Softness, Border Width)",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: vfx-color"],
+    "overview": "Extend `TransitionSpec` with optional customization parameters (` wipe_angle_deg`, `edge_softness_pct`, `border_color_hex`) for Wipe, Slide, and Zoom transitions.",
+    "files": ["crates/callisto-core/src/timeline.rs", "crates/callisto-core/src/editing_subsystems.rs", "src/components/panels/inspector/EffectsInspectorTab.tsx"],
+    "criteria": [
+      "Adds `#[serde(default)]` optional parameters to `TransitionSpec`.",
+      "Exposes transition softness and direction controls in `EffectsInspectorTab`."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Ripple Trim Mode (Shift+Drag Clip Edge Shifts Downstream Clips Simultaneously)",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: timeline", "area: ui-frontend"],
+    "overview": "Implement `Sequence::ripple_trim_clip` and `Shift+Drag` trim handle support so trimming a clip's out-point automatically shifts all later clips on the same track by the same frame delta.",
+    "files": ["crates/callisto-core/src/timeline.rs", "crates/callisto-core/src/command.rs", "src/components/panels/timeline/TimelineClipBlock.tsx"],
+    "criteria": [
+      "Trimming clip duration by `delta` shifts all clips with `start_frame >= old_end` by `delta`.",
+      "Supports Undo/Redo via `CommandHistory`."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Through-Edit Indicator & 'Join Through-Edit' (Heal Split Clip) Action",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: timeline"],
+    "overview": "When a clip has been split at the playhead (`split_clip`) and its two halves are still contiguous with continuous source frames (`left.source_out_frame == right.source_in_frame`), allow healing/re-joining them back into a single clip.",
+    "files": ["crates/callisto-core/src/timeline.rs", "src/components/panels/timeline/TimelineContextMenu.tsx"],
+    "criteria": [
+      "Implement `Sequence::join_contiguous_split_clips(left_clip_id, right_clip_id)`.",
+      "Exposes 'Heal / Join Split Clip' in the timeline context menu."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Audio Waveform Rectified vs. Bipolar View Toggle in Timeline Audio Clips",
+    "difficulty": "intermediate",
+    "goodFirst": false,
+    "areas": ["area: audio", "area: timeline", "area: ui-frontend"],
+    "overview": "Allow editors to toggle timeline audio clip waveforms between **Rectified** (bottom-up RMS bars) and **Bipolar** (centered mirrored peak waveform) display modes.",
+    "files": ["src/components/panels/timeline/TimelineClipBlock.tsx", "src/store/useWorkspaceStore.ts"],
+    "criteria": [
+      "Supports both Rectified and Bipolar waveform rendering inside `TimelineClipBlock.tsx`.",
+      "Visual waveform height scales dynamically with `clip.audio.volume_db`."
+    ]
+  },
+  {
+    "title": "[Feature]: Add CMX 3600 EDL (Edit Decision List) Exporter for Legacy Broadcast Conform",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: timeline"],
+    "overview": "Implement a pure-Rust CMX 3600 `.edl` text exporter in `callisto-core` that outputs standard event lines (`001  AX  V  C  00:00:00:00 00:00:05:00 ...`) for any video track.",
+    "files": ["crates/callisto-core/src/project.rs", "crates/callisto-core/src/lib.rs"],
+    "criteria": [
+      "Outputs SMPTE source in/out and record in/out timecodes for cuts and dissolves (`D 020`).",
+      "Includes unit test verifying exact CMX 3600 formatting."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement Real-Time 3D .cube LUT Trilinear Parser & Evaluator in ColorGradingSubsystem",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: vfx-color"],
+    "overview": "Add a pure-Rust `.cube` 3D LUT file parser (`LUT_3D_SIZE N`, `DOMAIN_MIN`, `DOMAIN_MAX`, RGB triplets) with trilinear interpolation in `crates/callisto-core/src/editing_subsystems.rs`.",
+    "files": ["crates/callisto-core/src/editing_subsystems.rs", "crates/callisto-core/src/lib.rs"],
+    "criteria": [
+      "Parses standard 17x17x17 and 33x33x33 `.cube` LUT files safely with bounds validation.",
+      "Evaluates arbitrary `(r, g, b)` triples via trilinear interpolation in `< 1 us`."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement Planar 4-Corner Pin Perspective Warp in TransformSubsystem",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: vfx-color"],
+    "overview": "Support 4-corner perspective pinning (e.g., compositing a video onto an angled laptop or billboard screen) by computing a 3x3 homography matrix and generating matching FFmpeg `perspective` filter coordinates.",
+    "files": ["crates/callisto-core/src/editing_subsystems.rs", "crates/callisto-core/src/render.rs"],
+    "criteria": [
+      "Computes validated corner pin coordinates (`top_left`, `top_right`, `bottom_left`, `bottom_right`).",
+      "Compiles into FFmpeg `perspective` filter expressions in `TimelineCompiler`."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement 2D Motion Stabilization Pass (Smooth Camera Shake Trajectory) in MotionTrackerSubsystem",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: vfx-color"],
+    "overview": "Extend `MotionTrackerSubsystem` with a camera stabilization algorithm that computes an inverse smoothed Gaussian trajectory from a tracked point path plus auto-zoom crop compensation.",
+    "files": ["crates/callisto-core/src/editing_subsystems.rs", "src/components/panels/inspector/VfxInspectorTab.tsx"],
+    "criteria": [
+      "`MotionTrackerSubsystem::stabilize_clip_from_track(clip, tracker_id, smoothness_pct)` applies inverse position keyframes and safety scale zoom.",
+      "Includes unit test verifying high-frequency jitter reduction."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement Parametric Multi-Point Bezier Rotoscoping Mask Evaluation",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: vfx-color", "area: ui-frontend"],
+    "overview": "Extend `MaskShape` (`MaskShapeKind::Polygon`) with arbitrary 2D Bezier vertex lists (`vertices: Vec<(f64, f64)>`) and point-in-polygon winding evaluation.",
+    "files": ["crates/callisto-core/src/timeline.rs", "src/components/panels/PreviewMonitorPanel.tsx"],
+    "criteria": [
+      "Supports custom N-vertex closed polygon paths with keyframeable vertex offsets.",
+      "Renders custom polygon path clipping on the Program Monitor canvas."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement Beat & Tempo (BPM) Transient Detector in AudioIntelligenceService for Auto-Cut Sync",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: audio", "area: ai-studio"],
+    "overview": "Analyze audio waveform onset transients on music tracks to estimate tempo (BPM) and automatically place beat markers on the timeline for music-synced montage editing.",
+    "files": ["crates/callisto-core/src/ai.rs", "src/components/modals/AiStudioModal.tsx"],
+    "criteria": [
+      "`AudioIntelligenceService::detect_music_beats_and_bpm(project, clip_id)` returns estimated BPM and beat frame indices.",
+      "Allows one-click placement of beat markers onto the active sequence."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement WebCodecs / OffscreenCanvas Hardware Frame Decoder for Web Workstation Mode",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: ui-frontend", "area: media-proxy"],
+    "overview": "Enhance the Browser Web Workstation mode with an optional `OffscreenCanvas` and HTML5 `<video>` / WebCodecs frame cache for decoding local user-selected MP4/WebM files in the browser.",
+    "files": ["src/components/panels/PreviewMonitorPanel.tsx", "src/services/playbackEngine.ts"],
+    "criteria": [
+      "Gracefully falls back to the procedural canvas compositor when running in headless Vitest/JSDOM.",
+      "Caches decoded `ImageBitmap` frames with an LRU memory cap."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement WebAudio API Real-Time 3-Band BiquadFilter & Stereo Panner Graph for Web Preview",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: audio", "area: ui-frontend"],
+    "overview": "Build a clean WebAudio API DSP graph service (`src/services/webAudioEngine.ts`) chaining `GainNode`, `BiquadFilterNode` (Lowshelf 100Hz, Peaking 1.2kHz, Highshelf 8kHz), and `StereoPannerNode` for live browser audio monitoring.",
+    "files": ["src/services/playbackEngine.ts", "src/components/panels/inspector/AudioInspectorTab.tsx"],
+    "criteria": [
+      "Synchronizes WebAudio nodes with `clip.audio` parameters during playback.",
+      "Includes safe fallback when `AudioContext` is unavailable in test environments."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement Content-Addressed Deduplicated Frame Render Cache in RenderEngine",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: render-export"],
+    "overview": "Compute a deterministic SHA-256 hash for each `RenderVideoInstruction` (source asset fingerprint + source frame + transform + color grade + effect stack) so unchanged timeline segments reuse cached rendered chunks across re-exports.",
+    "files": ["crates/callisto-core/src/render.rs", "crates/callisto-db/src/repository.rs"],
+    "criteria": [
+      "Computes deterministic instruction hashes in `RenderGraph`.",
+      "Tracks cached segment hashes in SQLite `cache_entries` (`cache_kind = 'RenderSegment'`)."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Crash Recovery Diff Viewer (Compare Autosave Recovery Snapshot vs. Last Saved .cvsproj)",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: ui-frontend"],
+    "overview": "When a crash recovery journal is detected on startup, compute a structured summary diff (`RecoveredProjectDiff`: clips added/modified, tracks changed, timestamp delta) so the user can inspect exactly what changed before restoring.",
+    "files": ["crates/callisto-core/src/service.rs", "src/App.tsx"],
+    "criteria": [
+      "Implement `ProjectService::diff_projects(saved, recovered) -> ProjectDiffReport`.",
+      "Displays the diff summary inside the Crash Recovery banner."
+    ]
+  },
+  {
+    "title": "[Feature]: Implement Automated 1,000-Clip 8-Track Stress Benchmark & Flamegraph Telemetry Exporter",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "area: timeline"],
+    "overview": "Extend `ProductionEngine::run_timeline_benchmark` with a heavy 1,000-clip, 8-track stress profile measuring p50, p95, and p99 frame evaluation latencies and exporting a JSON telemetry report.",
+    "files": ["crates/callisto-core/src/release.rs", "crates/callisto-core/src/lib.rs"],
+    "criteria": [
+      "Computes p50, p95, and p99 microsecond latency percentiles across 1,000 clips.",
+      "Verifies p99 frame evaluation remains `< 5,000 us` (well below the 16.6 ms 60 FPS budget)."
+    ]
+  },
+  {
+    "title": "[Feature]: Add Sandboxed WASM Plugin Runtime Specification & Capability Enforcer in callisto-core::plugin",
+    "difficulty": "advanced",
+    "goodFirst": false,
+    "areas": ["area: core-engine", "type: security"],
+    "overview": "Extend `PluginManifest` in `crates/callisto-core/src/plugin.rs` with WebAssembly (`.wasm`) sandboxed effect plugin validation, memory limit enforcement (`max_memory_pages`), and deterministic execution timeouts.",
+    "files": ["crates/callisto-core/src/plugin.rs", "crates/callisto-core/src/lib.rs"],
+    "criteria": [
+      "Validates WASM plugin memory bounds, SHA-256 checksum, and capability permissions (`ReadFrameBuffer`, `WriteFrameBuffer`, zero network/filesystem access).",
+      "Includes unit tests verifying rejection of over-privileged or tampered plugin manifests."
+    ]
+  }
+]

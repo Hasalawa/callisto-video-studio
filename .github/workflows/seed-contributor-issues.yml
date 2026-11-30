@@ -1,38 +1,58 @@
-name: Seed Open-Source Contributor Backlog Issues
+name: Seed Open-Source Contributor Backlog Issues (62 Total)
 
 on:
   workflow_dispatch:
     inputs:
-      confirm_seed:
-        description: 'Type "seed" to create open-source contributor issues (skips duplicates safely)'
+      batch_limit:
+        description: 'Max number of new issues to create in this run (1 to 65)'
         required: true
-        default: 'seed'
+        default: '62'
 
 permissions:
   contents: read
 
 jobs:
   seed-contributor-backlog:
-    name: Create Curated Open-Source Issues & Labels
+    name: Create 62 Curated Open-Source Issues & Labels
     runs-on: ubuntu-latest
     permissions:
       issues: write
       contents: read
     steps:
-      - name: Seed Labels & 12 Contributor Issues (Duplicate-Safe)
+      - name: Checkout Repository (Read backlog-issues.json)
+        uses: actions/checkout@v4
+
+      - name: Seed Labels & 62 Contributor Issues (Duplicate-Safe & Rate-Limit Safe)
         uses: actions/github-script@v7
         with:
           script: |
+            const fs = require('fs');
+            const path = require('path');
+
             const owner = context.repo.owner;
             const repo = context.repo.repo;
+            const maxToCreate = Math.min(65, Math.max(1, parseInt('${{ github.event.inputs.batch_limit || "62" }}', 10) || 62));
 
-            // 1. Ensure onboarding & difficulty labels exist alongside standard taxonomy
-            const onboardingLabels = [
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+            // 1. Ensure onboarding, difficulty, and area labels exist
+            const requiredLabels = [
               { name: 'good first issue', color: '7057ff', description: 'Ideal starter task for first-time contributors' },
               { name: 'help wanted', color: '008672', description: 'Open for community contributors to claim with /assign' },
               { name: 'difficulty: beginner', color: 'c2e0c6', description: 'Self-contained UI or utility enhancement' },
               { name: 'difficulty: intermediate', color: 'fef2c0', description: 'Moderate Rust domain or React/Zustand feature' },
               { name: 'difficulty: advanced', color: 'f9d0c4', description: 'Deep DSP, rendering pipeline, or performance task' },
+              { name: 'type: enhancement', color: 'a2eeef', description: 'New feature or editing capability request' },
+              { name: 'type: security', color: 'ee0701', description: 'Security control, CSP, IPC, or plugin sandbox hardening' },
+              { name: 'area: core-engine', color: 'f97316', description: 'crates/callisto-core Rust domain engine' },
+              { name: 'area: timeline', color: '3b82f6', description: 'Multi-track timeline, snapping, ripple, and commands' },
+              { name: 'area: media-proxy', color: '06b6d4', description: 'Media import, probing, thumbnails, waveforms, and proxies' },
+              { name: 'area: vfx-color', color: '8b5cf6', description: 'Effects, masks, chroma key, motion tracking, and color scopes' },
+              { name: 'area: audio', color: '10b981', description: '48kHz stereo mixer, 3-band EQ, panning, and peak meters' },
+              { name: 'area: render-export', color: 'ec4899', description: 'Timeline compiler, FFmpeg muxer, hardware encoding, and export FSM' },
+              { name: 'area: ai-studio', color: 'a855f7', description: 'Subtitles, SRT/VTT, translation, silence removal, and TTS' },
+              { name: 'area: database-sqlite', color: '0ea5e9', description: 'crates/callisto-db SQLite WAL and schema migrations' },
+              { name: 'area: ui-frontend', color: '61dafb', description: 'React 18, TypeScript, Zustand stores, and Tailwind panels' },
               { name: 'status: triage', color: 'ededed', description: 'Awaiting contributor assignment' }
             ];
 
@@ -43,7 +63,7 @@ jobs:
             });
             const existingLabelSet = new Set(existingLabels.map((l) => l.name.toLowerCase()));
 
-            for (const lbl of onboardingLabels) {
+            for (const lbl of requiredLabels) {
               if (!existingLabelSet.has(lbl.name.toLowerCase())) {
                 try {
                   await github.rest.issues.createLabel({
@@ -66,290 +86,62 @@ jobs:
             });
             const existingTitles = new Set(existingIssues.map((i) => i.title.trim().toLowerCase()));
 
-            // 3. Curated Backlog of 12 Open-Source Issues across Beginner, Intermediate & Advanced tiers
-            const backlogIssues = [
-              // ------------------- TIER 1: BEGINNER / GOOD FIRST ISSUES -------------------
-              {
-                title: '[Feature]: Add Interactive Keyboard Shortcuts Cheat-Sheet Modal (? / F1)',
-                labels: ['good first issue', 'help wanted', 'difficulty: beginner', 'type: enhancement', 'area: ui-frontend', 'status: triage'],
-                body: [
-                  `### 🎯 Overview`,
-                  `Video editors rely heavily on muscle-memory keyboard shortcuts. We should add a clean, searchable **Keyboard Shortcuts Cheat-Sheet Modal** that opens when the user presses \`?\` (Shift + \`/\`) or clicks **Help -> Keyboard Shortcuts** in the top menu bar.`,
-                  ``,
-                  `### 🛠️ Scope & Target Files`,
-                  `- \`src/components/shell/TopMenuBar.tsx\``,
-                  `- \`src/store/useWorkspaceStore.ts\` (add \`shortcutsModalOpen: boolean\`)`,
-                  `- Create \`src/components/modals/ShortcutsModal.tsx\``,
-                  `- Add a unit test in \`src/test/App.test.tsx\``,
-                  ``,
-                  `### ✅ Acceptance Criteria`,
-                  `- [ ] Displays categorized shortcuts for **Transport** (\`Space\`, \`←/→\`, \`Home/End\`), **Tools** (\`V\`, \`C\`, \`T\`, \`K\`, \`X\`, \`S\`, \`H\`), and **Editing** (\`Ctrl+Z/Y\`, \`Ctrl+S\`, \`Delete\`, \`Shift+Delete\`).`,
-                  `- [ ] Includes a quick filter/search input inside the modal.`,
-                  `- [ ] Passes \`npm run review:senior\` (all 7 gates).`,
-                  ``,
-                  `---`,
-                  `> 💡 **Want to work on this?** Comment \`/assign\` below to claim this issue automatically!`
-                ].join('\n')
-              },
-              {
-                title: '[Feature]: Add Timeline Track Color Swatch Picker in Track Header',
-                labels: ['good first issue', 'help wanted', 'difficulty: beginner', 'type: enhancement', 'area: timeline', 'area: ui-frontend', 'status: triage'],
-                body: [
-                  `### 🎯 Overview`,
-                  `Allow editors to customize the accent color badge of any timeline track (e.g., Cobalt Blue, Emerald Green, Amber, Violet, Rose, Cyan) directly from \`TimelineTrackHeader.tsx\`.`,
-                  ``,
-                  `### 🛠️ Scope & Target Files`,
-                  `- \`src/components/panels/timeline/TimelineTrackHeader.tsx\``,
-                  `- \`src/store/useProjectStore.ts\``,
-                  `- \`src/test/App.test.tsx\``,
-                  ``,
-                  `### ✅ Acceptance Criteria`,
-                  `- [ ] Clicking a small color dot on a track header opens a 6-color preset swatch popover.`,
-                  `- [ ] Selecting a color updates clips/accents on that track and supports Undo/Redo.`,
-                  `- [ ] Passes \`npm run review:senior\`.`,
-                  ``,
-                  `---`,
-                  `> 💡 **Want to work on this?** Comment \`/assign\` below to claim this issue automatically!`
-                ].join('\n')
-              },
-              {
-                title: '[Feature]: Add Social Media Aspect Ratio Quick-Switch Presets (9:16, 1:1, 4:5, 21:9) in Program Monitor',
-                labels: ['good first issue', 'help wanted', 'difficulty: beginner', 'type: enhancement', 'area: ui-frontend', 'status: triage'],
-                body: [
-                  `### 🎯 Overview`,
-                  `Add an aspect-ratio quick selector in the **Program Monitor** header so creators can switch between **16:9 Widescreen**, **9:16 Vertical (Reels/Shorts/TikTok)**, **1:1 Square**, and **21:9 CinemaScope** with one click.`,
-                  ``,
-                  `### 🛠️ Scope & Target Files`,
-                  `- \`src/components/panels/PreviewMonitorPanel.tsx\``,
-                  `- \`src/store/useProjectStore.ts\` (\`updateActiveProjectSettings\`)`,
-                  `- \`src/test/App.test.tsx\``,
-                  ``,
-                  `### ✅ Acceptance Criteria`,
-                  `- [ ] Dropdown in \`PreviewMonitorPanel\` updates sequence width, height, and aspect ratio non-destructively.`,
-                  `- [ ] Canvas preview container updates its aspect ratio frame accordingly.`,
-                  `- [ ] Passes \`npm run review:senior\`.`,
-                  ``,
-                  `---`,
-                  `> 💡 **Want to work on this?** Comment \`/assign\` below to claim this issue automatically!`
-                ].join('\n')
-              },
-              {
-                title: '[Feature]: Export & Import Custom Color Grading Presets as JSON (.cvslut)',
-                labels: ['good first issue', 'help wanted', 'difficulty: beginner', 'type: enhancement', 'area: vfx-color', 'status: triage'],
-                body: [
-                  `### 🎯 Overview`,
-                  `Let colorists save their current \`ColorGrading\` settings (Exposure, Contrast, Lift/Gamma/Gain wheels, RGB Curve points, and LUT name) as a reusable preset in the **Color Inspector Tab**.`,
-                  ``,
-                  `### 🛠️ Scope & Target Files`,
-                  `- \`src/components/panels/inspector/ColorInspectorTab.tsx\``,
-                  `- \`src/types/callisto.ts\``,
-                  `- \`src/test/App.test.tsx\``,
-                  ``,
-                  `### ✅ Acceptance Criteria`,
-                  `- [ ] Adds built-in quick looks (*Cinema Teal & Orange*, *Monochrome Noir*, *Warm Documentary*, *Cyberpunk Neon*) plus a "Save Current Look" button.`,
-                  `- [ ] Applying a look updates the selected clip with Undo/Redo support.`,
-                  `- [ ] Passes \`npm run review:senior\`.`,
-                  ``,
-                  `---`,
-                  `> 💡 **Want to work on this?** Comment \`/assign\` below to claim this issue automatically!`
-                ].join('\n')
-              },
-
-              // ------------------- TIER 2: INTERMEDIATE ISSUES -------------------
-              {
-                title: '[Feature]: Implement J / K / L Broadcast Shuttle Playback Speed Controls',
-                labels: ['help wanted', 'difficulty: intermediate', 'type: enhancement', 'area: timeline', 'area: ui-frontend', 'status: triage'],
-                body: [
-                  `### 🎯 Overview`,
-                  `Professional NLEs support standard **J / K / L** keyboard shuttle transport:`,
-                  `- **\`L\`**: Play forward (` + '`1x -> 2x -> 4x`' + ` on repeated presses)`,
-                  `- **\`K\`**: Pause playback`,
-                  `- **\`J\`**: Play in reverse (` + '`-1x -> -2x -> -4x`' + `)`,
-                  ``,
-                  `### 🛠️ Scope & Target Files`,
-                  `- \`src/services/playbackEngine.ts\` (\`PlaybackSyncController\`)`,
-                  `- \`src/store/useWorkspaceStore.ts\``,
-                  `- \`src/App.tsx\` (global keyboard listener)`,
-                  `- \`src/test/App.test.tsx\``,
-                  ``,
-                  `### ✅ Acceptance Criteria`,
-                  `- [ ] \`PlaybackSyncController\` supports positive and negative shuttle multipliers (\`-4x\`, \`-2x\`, \`-1x\`, \`1x\`, \`2x\`, \`4x\`).`,
-                  `- [ ] Program Monitor status HUD displays current shuttle multiplier when playing.`,
-                  `- [ ] Passes \`npm run review:senior\`.`,
-                  ``,
-                  `---`,
-                  `> 💡 **Want to work on this?** Comment \`/assign\` below to claim this issue automatically!`
-                ].join('\n')
-              },
-              {
-                title: '[Feature]: Add Film Halation, Chromatic Aberration & Film Grain Effects to EffectsSubsystem',
-                labels: ['help wanted', 'difficulty: intermediate', 'type: enhancement', 'area: core-engine', 'area: vfx-color', 'status: triage'],
-                body: [
-                  `### 🎯 Overview`,
-                  `Extend \`BuiltinEffectKind\` and \`EffectEvaluationStrategy\` in \`crates/callisto-core/src/editing_subsystems.rs\` with three new cinema post-processing effects: **Film Halation**, **Chromatic Aberration**, and **35mm Film Grain**.`,
-                  ``,
-                  `### 🛠️ Scope & Target Files`,
-                  `- \`crates/callisto-core/src/editing_subsystems.rs\``,
-                  `- \`src/components/panels/inspector/EffectsInspectorTab.tsx\``,
-                  `- \`crates/callisto-core/src/lib.rs\` (add unit test assertions)`,
-                  ``,
-                  `### ✅ Acceptance Criteria`,
-                  `- [ ] \`BuiltinEffectKind\` includes \`FilmHalation\`, \`ChromaticAberration\`, and \`FilmGrain\`.`,
-                  `- [ ] \`EffectsSubsystem::evaluate_effect_stack\` evaluates their keyframed intensities and emits appropriate FFmpeg filter expressions.`,
-                  `- [ ] Passes \`npm run review:senior\`.`,
-                  ``,
-                  `---`,
-                  `> 💡 **Want to work on this?** Comment \`/assign\` below to claim this issue automatically!`
-                ].join('\n')
-              },
-              {
-                title: '[Feature]: Automated Audio Ducking Under Dialogue Clips in AudioEditingSubsystem',
-                labels: ['help wanted', 'difficulty: intermediate', 'type: enhancement', 'area: core-engine', 'area: audio', 'status: triage'],
-                body: [
-                  `### 🎯 Overview`,
-                  `When an **Audio 1 (Dialogue)** clip overlaps an **Audio 2 (Music Score)** clip, editors often want automatic volume ducking (e.g., lowering background music by \`-9 dB\` with smooth 15-frame attack/release ramps while dialogue is active).`,
-                  ``,
-                  `### 🛠️ Scope & Target Files`,
-                  `- \`crates/callisto-core/src/editing_subsystems.rs\` (\`AudioEditingSubsystem\`)`,
-                  `- \`src/components/panels/inspector/AudioInspectorTab.tsx\``,
-                  `- \`crates/callisto-core/src/lib.rs\``,
-                  ``,
-                  `### ✅ Acceptance Criteria`,
-                  `- [ ] Implement \`AudioEditingSubsystem::apply_auto_ducking(sequence, music_track_id, duck_db, ramp_frames)\` generating non-destructive \`audio.volume_db\` keyframes on music clips during dialogue intervals.`,
-                  `- [ ] Add a one-click **"Auto-Duck Background Music"** button in \`AudioInspectorTab.tsx\`.`,
-                  `- [ ] Passes \`npm run review:senior\`.`,
-                  ``,
-                  `---`,
-                  `> 💡 **Want to work on this?** Comment \`/assign\` below to claim this issue automatically!`
-                ].join('\n')
-              },
-              {
-                title: '[Feature]: Add Timeline Marker Filtering, Color Categories & Marker Jump List Panel',
-                labels: ['help wanted', 'difficulty: intermediate', 'type: enhancement', 'area: timeline', 'area: ui-frontend', 'status: triage'],
-                body: [
-                  `### 🎯 Overview`,
-                  `Sequences can contain dozens of markers (VFX Cues, AI Scene Cuts, Beat Drops, Review Notes). Add a collapsible **Markers List Popover / Drawer** in the Timeline toolbar that lists all markers with timecodes, color tags, and one-click playhead jump.`,
-                  ``,
-                  `### 🛠️ Scope & Target Files`,
-                  `- \`src/components/panels/TimelinePanel.tsx\``,
-                  `- \`src/components/panels/timeline/TimelineRuler.tsx\``,
-                  `- \`src/store/useProjectStore.ts\``,
-                  ``,
-                  `### ✅ Acceptance Criteria`,
-                  `- [ ] Users can filter markers by label or color category, edit a marker label, or delete a marker.`,
-                  `- [ ] Clicking any marker row jumps \`playheadFrame\` to \`marker.frame\`.`,
-                  `- [ ] Passes \`npm run review:senior\`.`,
-                  ``,
-                  `---`,
-                  `> 💡 **Want to work on this?** Comment \`/assign\` below to claim this issue automatically!`
-                ].join('\n')
-              },
-
-              // ------------------- TIER 3: ADVANCED ISSUES -------------------
-              {
-                title: '[Feature]: Add OpenTimelineIO (.otio) & Final Cut Pro XML (.fcpxml) Sequence Interchange Exporter',
-                labels: ['help wanted', 'difficulty: advanced', 'type: enhancement', 'area: core-engine', 'area: timeline', 'status: triage'],
-                body: [
-                  `### 🎯 Overview`,
-                  `Post-production studios frequently exchange timelines between NLEs and grading suites (DaVinci Resolve, Premiere Pro, Assimilate Scratch). Implement a pure-Rust exporter in \`callisto-core\` that serializes a \`Sequence\` into **OpenTimelineIO (\`.otio\` JSON)** format.`,
-                  ``,
-                  `### 🛠️ Scope & Target Files`,
-                  `- \`crates/callisto-core/src/project.rs\` or new module \`crates/callisto-core/src/interchange.rs\``,
-                  `- \`crates/callisto-core/src/lib.rs\``,
-                  ``,
-                  `### ✅ Acceptance Criteria`,
-                  `- [ ] Exports rational \`FrameRate\`, \`Track\` stack, \`Clip\` source ranges (\`TimeRange\`), and \`Transition\` spans into valid OpenTimelineIO JSON schema.`,
-                  `- [ ] Includes roundtrip unit tests in \`crates/callisto-core/src/lib.rs\`.`,
-                  `- [ ] Passes \`npm run review:senior\`.`,
-                  ``,
-                  `---`,
-                  `> 💡 **Want to work on this?** Comment \`/assign\` below to claim this issue automatically!`
-                ].join('\n')
-              },
-              {
-                title: '[Feature]: Implement EBU R128 / ITU-R BS.1770 Integrated Loudness (LUFS) Analyzer in AudioRenderer',
-                labels: ['help wanted', 'difficulty: advanced', 'type: enhancement', 'area: core-engine', 'area: audio', 'area: render-export', 'status: triage'],
-                body: [
-                  `### 🎯 Overview`,
-                  `Broadcast and streaming platforms require standardized loudness targets (\`-14 LUFS\` for YouTube/Spotify, \`-23 LUFS\` for EBU R128 broadcast, \`-24 LKFS\` for ATSC A/85). Add an integrated loudness and True Peak (\`dBTP\`) analyzer & normalizer to \`AudioRenderer\`.`,
-                  ``,
-                  `### 🛠️ Scope & Target Files`,
-                  `- \`crates/callisto-core/src/render.rs\` (\`AudioRenderer\`)`,
-                  `- \`crates/callisto-core/src/editing_subsystems.rs\` (\`AudioEditingSubsystem\`)`,
-                  `- \`src/components/modals/ExportModal.tsx\``,
-                  ``,
-                  `### ✅ Acceptance Criteria`,
-                  `- [ ] Computes gated integrated loudness (LUFS) and peak dBFS across the mixed 48 kHz stereo PCM buffer.`,
-                  `- [ ] Allows selecting a target loudness preset (\`-14 LUFS Web/Streaming\`, \`-23 LUFS Broadcast\`) in \`ExportModal\`.`,
-                  `- [ ] Passes \`npm run review:senior\`.`,
-                  ``,
-                  `---`,
-                  `> 💡 **Want to work on this?** Comment \`/assign\` below to claim this issue automatically!`
-                ].join('\n')
-              },
-              {
-                title: '[Feature]: Interactive Bezier Spline Curve Editor Canvas for Keyframes & RGB Color Curves',
-                labels: ['help wanted', 'difficulty: advanced', 'type: enhancement', 'area: vfx-color', 'area: ui-frontend', 'status: triage'],
-                body: [
-                  `### 🎯 Overview`,
-                  `Build an interactive HTML5 Canvas / SVG **Bezier Spline Curve Editor** inside \`ColorInspectorTab.tsx\` and \`TransformInspectorTab.tsx\` so editors can drag control points on the \`rgb_curve_luma\` tonal curve and keyframe velocity curves visually.`,
-                  ``,
-                  `### 🛠️ Scope & Target Files`,
-                  `- \`src/components/panels/inspector/ColorInspectorTab.tsx\``,
-                  `- \`src/components/panels/inspector/TransformInspectorTab.tsx\``,
-                  `- \`src/test/App.test.tsx\``,
-                  ``,
-                  `### ✅ Acceptance Criteria`,
-                  `- [ ] Renders a 256×256 interactive curve grid with draggable control points (Shadows, Midtones, Highlights).`,
-                  `- [ ] Double-clicking resets the curve to the linear diagonal \`(0,0) -> (1,1)\`.`,
-                  `- [ ] Passes \`npm run review:senior\`.`,
-                  ``,
-                  `---`,
-                  `> 💡 **Want to work on this?** Comment \`/assign\` below to claim this issue automatically!`
-                ].join('\n')
-              },
-              {
-                title: '[Feature]: Multi-Cam Synchronization & 4-Up Angle Switcher in Program Monitor',
-                labels: ['help wanted', 'difficulty: advanced', 'type: enhancement', 'area: core-engine', 'area: timeline', 'area: ui-frontend', 'status: triage'],
-                body: [
-                  `### 🎯 Overview`,
-                  `Enable multi-camera editing by synchronizing multiple video tracks via audio waveform cross-correlation or timecode markers, and providing a **4-Angle Multi-Cam Bank** view in \`PreviewMonitorPanel.tsx\` where clicking Angle 1..4 cuts to that camera angle on the timeline.`,
-                  ``,
-                  `### 🛠️ Scope & Target Files`,
-                  `- \`crates/callisto-core/src/timeline.rs\``,
-                  `- \`src/components/panels/PreviewMonitorPanel.tsx\``,
-                  `- \`src/store/useProjectStore.ts\``,
-                  ``,
-                  `### ✅ Acceptance Criteria`,
-                  `- [ ] Supports aligning 2–4 video clips on separate tracks by audio peak offset.`,
-                  `- [ ] Toggling Multi-Cam mode in Program Monitor displays a 2×2 grid of active video tracks and switches angles non-destructively.`,
-                  `- [ ] Passes \`npm run review:senior\`.`,
-                  ``,
-                  `---`,
-                  `> 💡 **Want to work on this?** Comment \`/assign\` below to claim this issue automatically!`
-                ].join('\n')
-              }
-            ];
+            // 3. Load 62 curated issues from .github/backlog-issues.json
+            const rawJson = fs.readFileSync(path.join(process.env.GITHUB_WORKSPACE, '.github', 'backlog-issues.json'), 'utf8');
+            const items = JSON.parse(rawJson);
 
             let createdCount = 0;
             let skippedCount = 0;
 
-            for (const item of backlogIssues) {
+            for (const item of items) {
+              if (createdCount >= maxToCreate) {
+                core.info(`Reached batch_limit (${maxToCreate}). Stopping cleanly.`);
+                break;
+              }
+
               if (existingTitles.has(item.title.trim().toLowerCase())) {
                 core.info(`Skipping existing issue: ${item.title}`);
                 skippedCount++;
                 continue;
               }
 
+              const labels = [
+                'help wanted',
+                `difficulty: ${item.difficulty}`,
+                'type: enhancement',
+                'status: triage',
+                ...(item.goodFirst ? ['good first issue'] : []),
+                ...(item.areas || [])
+              ];
+
+              const body = [
+                `### 🎯 Overview`,
+                item.overview,
+                ``,
+                `### 🛠️ Target Files & Subsystem Scope`,
+                ...(item.files || []).map((f) => `- \`${f}\``),
+                ``,
+                `### ✅ Acceptance Criteria`,
+                ...(item.criteria || []).map((c) => `- [ ] ${c}`),
+                `- [ ] Passes \`npm run review:senior\` (all 7 Senior Engineering Governance gates).`,
+                ``,
+                `---`,
+                `> 💡 **Want to work on this issue?** Comment \`/assign\` below to claim it automatically! Need to release it later? Comment \`/unassign\`.`
+              ].join('\n');
+
               const { data: created } = await github.rest.issues.create({
                 owner,
                 repo,
                 title: item.title,
-                body: item.body,
-                labels: item.labels
+                body,
+                labels
               });
-              core.info(`Created issue #${created.number}: ${created.title}`);
+
               createdCount++;
+              core.info(`[${createdCount}] Created issue #${created.number}: ${created.title}`);
+
+              // Brief 1.5s pause between creates to respect GitHub secondary rate limits
+              await sleep(1500);
             }
 
-            core.info(`Backlog seeding complete: ${createdCount} created, ${skippedCount} skipped.`);
+            core.info(`Backlog seeding finished: ${createdCount} created, ${skippedCount} skipped (already existed).`);
