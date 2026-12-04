@@ -21,6 +21,9 @@ type MenuKey = 'File' | 'Edit' | 'View' | 'Tools' | 'Window' | 'Help' | null;
 export const TopMenuBar: React.FC = () => {
   const [openMenu, setOpenMenu] = useState<MenuKey>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
+  const isDesktopApp =
+    typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
   const project = useProjectStore((s) => s.project);
   const saveCurrentProject = useProjectStore((s) => s.saveCurrentProject);
@@ -69,7 +72,10 @@ export const TopMenuBar: React.FC = () => {
         const { getCurrentWindow } = await import('@tauri-apps/api/window');
         const win = getCurrentWindow();
         if (action === 'minimize') await win.minimize();
-        if (action === 'maximize') await win.toggleMaximize();
+        if (action === 'maximize') {
+          await win.toggleMaximize();
+          setIsMaximized(await win.isMaximized());
+        }
         if (action === 'close') await win.close();
       }
     } catch {
@@ -77,20 +83,38 @@ export const TopMenuBar: React.FC = () => {
     }
   };
 
+  const handleHeaderDoubleClick = (e: React.MouseEvent<HTMLElement>) => {
+    if (!isDesktopApp) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('button, nav, input, select')) return;
+    handleWindowControl('maximize');
+  };
+
   const closeMenu = () => setOpenMenu(null);
 
   return (
     <header
+      data-tauri-drag-region
+      onDoubleClick={handleHeaderDoubleClick}
       className="h-10 bg-callisto-bg border-b border-callisto-border flex items-center justify-between px-3 text-xs select-none relative z-40"
       onMouseLeave={closeMenu}
     >
       {/* Left Brand + Top Menu Items */}
-      <div className="flex items-center space-x-3">
-        <div className="flex items-center space-x-2 pr-2 border-r border-callisto-border">
-          <div className="w-6 h-6 rounded bg-gradient-to-br from-callisto-accent to-callisto-violet flex items-center justify-center shadow-sm">
-            <Film className="w-3.5 h-3.5 text-white" />
+      <div className="flex items-center space-x-3" data-tauri-drag-region>
+        <div
+          className="flex items-center space-x-2 pr-2 border-r border-callisto-border"
+          data-tauri-drag-region
+        >
+          <div
+            className="w-6 h-6 rounded bg-gradient-to-br from-callisto-accent to-callisto-violet flex items-center justify-center shadow-sm"
+            data-tauri-drag-region
+          >
+            <Film className="w-3.5 h-3.5 text-white pointer-events-none" />
           </div>
-          <span className="font-bold tracking-wider text-callisto-text text-[11px]">
+          <span
+            className="font-bold tracking-wider text-callisto-text text-[11px]"
+            data-tauri-drag-region
+          >
             CALLISTO VIDEO STUDIO
           </span>
         </div>
@@ -379,18 +403,27 @@ export const TopMenuBar: React.FC = () => {
         </nav>
       </div>
 
-      {/* Center Active Project Pill */}
-      <div className="flex items-center space-x-2.5 bg-callisto-surface border border-callisto-border px-3 py-1 rounded-full">
-        <span className="font-medium text-callisto-text">{project.metadata.name}</span>
+      {/* Center Active Project Pill (Draggable Title Region) */}
+      <div
+        data-tauri-drag-region
+        className="flex items-center space-x-2.5 bg-callisto-surface border border-callisto-border px-3 py-1 rounded-full cursor-default"
+      >
+        <span data-tauri-drag-region className="font-medium text-callisto-text">
+          {project.metadata.name}
+        </span>
         {project.metadata.dirty && (
           <span
+            data-tauri-drag-region
             className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30"
             title="Project has unsaved changes"
           >
             Unsaved
           </span>
         )}
-        <span className="text-[11px] text-callisto-muted font-mono">
+        <span
+          data-tauri-drag-region
+          className="text-[11px] text-callisto-muted font-mono"
+        >
           {project.settings.width}×{project.settings.height} ·{' '}
           {formatFpsLabel(project.settings.frame_rate)}
         </span>
@@ -438,33 +471,38 @@ export const TopMenuBar: React.FC = () => {
         >
           {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
         </button>
-        <button
-          type="button"
-          onClick={() => handleWindowControl('minimize')}
-          className="p-1.5 rounded hover:bg-callisto-elevated text-callisto-muted hover:text-white"
-          title="Minimize Window"
-          aria-label="Minimize Window"
-        >
-          <span className="block w-3 h-0.5 bg-current" />
-        </button>
-        <button
-          type="button"
-          onClick={() => handleWindowControl('maximize')}
-          className="p-1.5 rounded hover:bg-callisto-elevated text-callisto-muted hover:text-white"
-          title="Maximize Window"
-          aria-label="Maximize Window"
-        >
-          <Square className="w-3 h-3" />
-        </button>
-        <button
-          type="button"
-          onClick={() => handleWindowControl('close')}
-          className="p-1.5 rounded hover:bg-rose-600/80 text-callisto-muted hover:text-white"
-          title="Close Window"
-          aria-label="Close Window"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
+
+        {isDesktopApp && (
+          <>
+            <button
+              type="button"
+              onClick={() => handleWindowControl('minimize')}
+              className="p-1.5 rounded hover:bg-callisto-elevated text-callisto-muted hover:text-white"
+              title="Minimize Window"
+              aria-label="Minimize Window"
+            >
+              <span className="block w-3 h-0.5 bg-current" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleWindowControl('maximize')}
+              className="p-1.5 rounded hover:bg-callisto-elevated text-callisto-muted hover:text-white"
+              title={isMaximized ? 'Restore Down' : 'Maximize Window'}
+              aria-label={isMaximized ? 'Restore Down' : 'Maximize Window'}
+            >
+              <Square className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleWindowControl('close')}
+              className="p-1.5 rounded hover:bg-rose-600/80 text-callisto-muted hover:text-white"
+              title="Close Window"
+              aria-label="Close Window"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </>
+        )}
       </div>
     </header>
   );
