@@ -114,6 +114,75 @@ export function formatSequenceSubtitles(
 }
 
 /**
+ * Broadcast readability threshold for subtitle reading speed.
+ * Captions above this many characters per second are hard to follow
+ * and should be split or shortened.
+ */
+export const SUBTITLE_READABILITY_CPS_THRESHOLD = 20;
+
+/**
+ * Pure helper: reading speed in Characters Per Second for one subtitle cue.
+ * `CPS = text.length / duration_seconds`. A zero or negative duration
+ * cannot produce a meaningful speed, so it reads as 0 CPS.
+ */
+export function calculateSubtitleCps(
+  text: string,
+  durationSeconds: number
+): number {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return 0;
+  return text.length / durationSeconds;
+}
+
+export interface SubtitleReadabilityEntry {
+  clip_id: string;
+  text: string;
+  duration_seconds: number;
+  cps: number;
+  exceeds_threshold: boolean;
+}
+
+/**
+ * Pure helper: reading-speed report for every subtitle cue on the active
+ * sequence, sorted by start frame. Mirrors the subtitle-clip selection in
+ * `formatSequenceSubtitles` (Text tracks, Subtitle template or
+ * "Subtitle"-prefixed name) so generated and imported cues are covered.
+ */
+export function getSubtitleReadabilityReport(
+  project: ProjectDocument
+): SubtitleReadabilityEntry[] {
+  const activeSeq =
+    project.sequences.find((s) => s.id === project.active_sequence_id) ??
+    project.sequences[0];
+  const fps = Math.max(
+    1,
+    activeSeq.frame_rate.num / activeSeq.frame_rate.den
+  );
+  const subtitleClips = activeSeq.tracks
+    .filter((t) => t.kind === 'Text')
+    .flatMap((t) => t.clips)
+    .filter(
+      (c) =>
+        c.text_style &&
+        (c.text_style.template_kind === 'Subtitle' ||
+          c.name.startsWith('Subtitle'))
+    )
+    .sort((a, b) => a.start_frame - b.start_frame);
+
+  return subtitleClips.map((clip) => {
+    const text = clip.text_style?.content ?? clip.name;
+    const durationSeconds = clip.duration_frames / fps;
+    const cps = calculateSubtitleCps(text, durationSeconds);
+    return {
+      clip_id: clip.id,
+      text,
+      duration_seconds: durationSeconds,
+      cps,
+      exceeds_threshold: cps > SUBTITLE_READABILITY_CPS_THRESHOLD,
+    };
+  });
+}
+
+/**
  * Parses `.srt` or `.vtt` subtitle text into frame-aligned `Clip` entities using `createDefaultClip` (DRY).
  */
 export function parseSubtitleCuesToClips(
