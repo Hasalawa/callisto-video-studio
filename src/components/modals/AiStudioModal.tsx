@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Wand2,
+  AlertTriangle,
   Captions,
   Languages,
   AudioWaveform,
@@ -19,6 +20,10 @@ import {
   SceneCutBoundary,
   SilenceInterval,
 } from '../../types/callisto';
+import {
+  SUBTITLE_READABILITY_CPS_THRESHOLD,
+  getSubtitleReadabilityReport,
+} from '../../services/aiSubtitleAndVfxService';
 
 export const AiStudioModal: React.FC = () => {
   const aiModalOpen = useWorkspaceStore((s) => s.aiModalOpen);
@@ -27,6 +32,7 @@ export const AiStudioModal: React.FC = () => {
   const setPlayheadFrame = useWorkspaceStore((s) => s.setPlayheadFrame);
 
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
+  const project = useProjectStore((s) => s.project);
   const runAiAutoSubtitles = useProjectStore((s) => s.runAiAutoSubtitles);
   const runAiSubtitleTranslation = useProjectStore((s) => s.runAiSubtitleTranslation);
   const exportSequenceSubtitles = useProjectStore((s) => s.exportSequenceSubtitles);
@@ -63,6 +69,7 @@ export const AiStudioModal: React.FC = () => {
 
   const audioClassifications = classifySequenceAudio();
   const aiRecommendations = generateAiEditingRecommendations();
+  const subtitleReadability = getSubtitleReadabilityReport(project);
 
   useEffect(() => {
     if (aiModalOpen) {
@@ -250,6 +257,39 @@ export const AiStudioModal: React.FC = () => {
                   />
                 )}
               </div>
+
+              {/* Subtitle readability: CPS warning badge */}
+              {subtitleReadability.length > 0 && (
+                <div className="pt-2 border-t border-callisto-border space-y-1.5">
+                  <span className="text-[10px] text-callisto-muted font-semibold uppercase">
+                    Subtitle Readability — Characters Per Second
+                  </span>
+                  {subtitleReadability.map((entry) => (
+                    <div
+                      key={entry.clip_id}
+                      className="flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <span className="text-callisto-muted truncate">
+                        {entry.text}
+                      </span>
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-mono text-slate-200">
+                          {entry.cps.toFixed(1)} CPS
+                        </span>
+                        {entry.exceeds_threshold && (
+                          <span
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold"
+                            title={`Above the ${SUBTITLE_READABILITY_CPS_THRESHOLD} CPS broadcast readability threshold — split or shorten this caption`}
+                          >
+                            <AlertTriangle className="w-3 h-3" />
+                            Too fast to read
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* 2. Local Text-to-Speech (TTS) Voiceover Generator */}
